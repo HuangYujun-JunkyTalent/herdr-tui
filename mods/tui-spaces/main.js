@@ -2,7 +2,7 @@
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. After a space's name, the repo
 // its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
-// switch, right-click for its menu, drag to reorder.
+// switch, right-click for its menu, drag to reorder. Drag a machine's header to reorder the machines.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -62,6 +62,10 @@ export default class Spaces extends View {
     this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
     for (const state of Object.values(this.reconnecting)) state.busy = false;
     this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]"));
+    // The machines in the order they were dragged into, "" for this computer.
+    this.order = JSON.parse(localStorage.getItem("machines.order") ?? "[]");
+    this.headPressed = null; // the "" or name of the header held down
+    this.headOver = null; // the header it is over
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     // `git status` walks the whole tree, on another machine a process there:
@@ -288,19 +292,49 @@ export default class Spaces extends View {
     };
     const loadingRow = m => div().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(8).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length) return loading(null) && !rows.length ? [loadingRow(null)] : rows.map(draw);
-    const machineNames = [null, ...remote];
-    return machineNames.flatMap((m) => {
+    // Dragged machines first, in their order, then the rest: this computer, then by name.
+    const rank = m => { const n = this.order.indexOf(m ?? ""); return n < 0 ? Infinity : n; };
+    const machineNames = [null, ...remote].map((m, n) => ({ m, n })).sort((a, b) => rank(a.m) - rank(b.m) || a.n - b.n).map(({ m }) => m);
+    const keys = machineNames.map(m => m ?? "");
+    return machineNames.flatMap((m, at) => {
+      const key = m ?? "";
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
       const repair = this.reconnecting[m];
       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
       const connected = !m || machine?.state === "connected";
       const rebuilt = this.rebuilt(machine) || !!repair;
       const folded = this.folded.has(m);
-      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 2 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
+      const from = keys.indexOf(this.headPressed);
+      const stop = (_e, cx) => cx.stop_propagation();
+      const head = h_flex().relative().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 2 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => {
-          folded ? this.folded.delete(m) : this.folded.add(m);
-          localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
+        // As a dragged space: the held header is painted while it moves, and a line marks where it lands.
+        .when(this.headPressed === key && this.headOver !== null && this.headOver !== key, el => el.bg("#6272a4"))
+        .when(from >= 0 && this.headOver === key && from !== at, el => el.child(
+          div().absolute().left(0).right(0).h(2).bg(t.accent)
+            .when(from < at, line => line.bottom(0))
+            .when(from > at, line => line.top(0)),
+        ))
+        .on_mouse_down("left", () => { this.headPressed = key; this.headOver = key; })
+        .on_mouse_move((_e, cx) => {
+          if (this.headPressed !== null && this.headOver !== key) { this.headOver = key; cx.notify(); }
+        })
+        .on_mouse_up("left", (_e, cx) => {
+          const pressed = this.headPressed, over = this.headOver;
+          this.headPressed = null;
+          this.headOver = null;
+          if (pressed === null) return;
+          if (pressed !== key || over !== key) {
+            if (over === key && pressed !== key) {
+              const order = keys.filter(k => k !== pressed);
+              order.splice(at, 0, pressed);
+              this.order = order;
+              localStorage.setItem("machines.order", JSON.stringify(order));
+            }
+          } else {
+            folded ? this.folded.delete(m) : this.folded.add(m);
+            localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
+          }
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none())
@@ -311,9 +345,11 @@ export default class Spaces extends View {
             .child(div().id(`machine-connect-${m}`).text_color(repair?.error ? t.blocked : t.muted)
               .hover(s => s.text_color(t.foreground))
               .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
+              .on_mouse_down("left", stop)
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
+            .on_mouse_down("left", stop)
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
@@ -436,7 +472,7 @@ export default class Spaces extends View {
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(0).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
       .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always")
-        .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
+        .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.headPressed = null; this.headOver = null; cx.notify(); })
         .children(this.grouped(t, collapsed)));
   }
 }
