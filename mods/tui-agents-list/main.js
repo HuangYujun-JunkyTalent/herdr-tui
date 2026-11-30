@@ -52,13 +52,17 @@ const kidStatus = (k, listed) => {
 // Claude Code runs its subagents and background shells inside its own process, so
 // herdr-core never sees them; its files do. The pid in the terminal names the session
 // (~/.claude/sessions/<pid>.json), the session's folder holds a meta.json per subagent,
-// and its transcript records each background shell and workflow and the notice of its end,
-// or the result of the TaskStop that stopped it, which gets no notice.
+// and its transcript records each background shell, monitor and workflow and the notice of its end,
+// or the result of the TaskStop that stopped it, which gets no notice. A monitor's call and its
+// result (`taskId`) are separate lines, and its events are notices without a status. Its result
+// names no output file, so the script prints the folder that Claude Code uses by default (the O line).
 // A workflow's agents sit in a folder of its run, whose journal records each one's start
 // (S lines, whole) and its result or failure (E lines, cut to the agent's id: a result is long).
 // A terminal switched to another session with the arrow keys shows the job it names in
 // parkedJobId, which a live background process of Claude Code holds as its jobId.
 // The transcript's copies of the system prompt name the same words, and are left out.
+// A queued notice also comes with two copies that Claude Code renders for the model, and the sed drops them,
+// because they are as long as the rest of the line.
 // A session file without its session, as in the middle of a rewrite, prints "?". The lines go
 // out with printf, because the echo of macOS's sh turns a JSON \n into a line break.
 const CC_SCRIPT = `
@@ -75,6 +79,7 @@ for t in "$HOME"/.claude/projects/*/"$id".jsonl; do [ -f "$t" ] && break; done
 [ -f "$t" ] || exit 0
 printf 'P %s\\n' "$s"
 echo "T $t"
+echo "O /tmp/claude-$(id -u)/$(basename "$(dirname "$t")")/$id/tasks"
 for m in "\${t%.jsonl}"/subagents/*.meta.json; do
   [ -f "$m" ] || continue
   printf 'M %s %s %s\\n' "$(date -r "\${m%.meta.json}.jsonl" +%s 2>/dev/null || echo 0)" "$(basename "$m" .meta.json)" "$(tr -d '\\n' < "$m")"
@@ -85,12 +90,15 @@ for j in "\${t%.jsonl}"/subagents/workflows/*/journal.jsonl; do
   grep '^{"type":"started"' "$j" | sed "s/^/S $r /"
   sed -nE 's/^\\{"type":"(result|failed)",("key":"[^"]*",)?"agentId":"([^"]*)".*/E '"$r"' \\1 \\3/p' "$j"
 done
-grep -F -e '"run_in_background":true' -e '"backgroundTaskId"' -e '"local_workflow"' -e '<task-notification>' -e 'Successfully stopped task' "$t" | grep '^{"parentUuid"' |
-  grep -v -E '^\\{"parentUuid":[^,]*,"isSidechain":[a-z]*,"attachment":\\{"type":"prompt_snapshot"'
+grep -F -e '"run_in_background":true' -e '"backgroundTaskId"' -e '"local_workflow"' -e '<task-notification>' -e 'Successfully stopped task' -e '"name":"Monitor","input"' -e '"toolUseResult":{"taskId"' "$t" | grep '^{"parentUuid"' |
+  grep -v -E '^\\{"parentUuid":[^,]*,"isSidechain":[a-z]*,"attachment":\\{"type":"prompt_snapshot"' |
+  sed -E 's/,"rendered":\\[.*\\],"renderedRole"/,"renderedRole"/'
 exit 0
 `;
 // Claude Code's word for how a task ended, as the list's status words.
-const CC_STATUS = { running: "working", completed: "done", failed: "blocked", killed: "idle", gone: "idle" };
+const CC_STATUS = { running: "working", completed: "done", failed: "blocked", killed: "idle", expired: "idle", gone: "idle" };
+// The glyph of each kind of task, ◇ for a subagent.
+const GLYPH = { shell: "$", monitor: "◎", workflow: "◈" };
 // Claude Code's word for the state of a session, as the list's status words ("shell": the
 // turn ended with a background shell still running).
 const SESSION_STATUS = { busy: "working", waiting: "blocked", idle: "idle", shell: "idle" };
@@ -109,8 +117,10 @@ async function ccTasks(pid, on = null) {
   // A run that failed or was cut off by the timeout exits other than 0.
   if (!r || r.code !== 0 || r.stdout.startsWith("?")) return undefined;
   if (!r.stdout) return null;
-  let session = null, transcript = null;
+  let session = null, transcript = null, tasksDir = null;
   const metas = [], commands = new Map(), launched = new Map(), notes = new Map(), stops = new Map();
+  // Each monitor's call by tool use, its result by task id, and the tally of its events by task id.
+  const monitorUses = new Map(), monitorResults = new Map(), events = new Map();
   // Each workflow by task id, and each run's agents by agent id, in the order they started.
   const flows = new Map(), runs = new Map();
   const runOf = (id) => runs.get(id) ?? runs.set(id, new Map()).get(id);
@@ -118,6 +128,7 @@ async function ccTasks(pid, on = null) {
   for (const line of r.stdout.split("\n")) try {
     if (line.startsWith("P ")) session = JSON.parse(line.slice(2));
     else if (line.startsWith("T ")) transcript = line.slice(2);
+    else if (line.startsWith("O ")) tasksDir = line.slice(2);
     else if (line.startsWith("M ")) {
       const [, at, name, ...meta] = line.split(" ");
       metas.push({ id: name.replace(/^agent-/, ""), at: Number(at) * 1000, ...JSON.parse(meta.join(" ")) });
@@ -135,15 +146,27 @@ async function ccTasks(pid, on = null) {
       const content = e.message?.content;
       for (const c of Array.isArray(content) ? content : []) {
         if (c.type === "tool_use" && c.input?.run_in_background) commands.set(c.id, { command: c.input.command, label: c.input.description, at });
+        if (c.type === "tool_use" && c.name === "Monitor") monitorUses.set(c.id, { command: c.input?.command, label: c.input?.description, at });
       }
       const res = e.toolUseResult;
       if (res?.backgroundTaskId) launched.set(res.backgroundTaskId, { use: content?.[0]?.tool_use_id, output: textOf(content?.[0]?.content).match(/written to: (\S+?\.output)/)?.[1], at });
+      if (res?.taskId && "timeoutMs" in res) monitorResults.set(res.taskId, { use: content?.[0]?.tool_use_id, timeoutMs: res.timeoutMs, persistent: Boolean(res.persistent), at });
       if (res?.taskType === "local_workflow" && res.taskId) flows.set(res.taskId, { run: res.runId, name: res.workflowName || res.summary, summary: res.summary, at });
       if (res?.task_id && String(res.message).startsWith("Successfully stopped task")) stops.set(res.task_id, at);
-      // A notice comes as a user message between turns, and as a queued attachment during one.
+      // A notice comes as a user message between turns, and as a queued attachment during one,
+      // and one message may hold several.
       const text = textOf(content) || textOf(e.attachment?.prompt);
-      if (text.includes("<task-notification>")) {
-        notes.set(tag(text, "task-id"), { status: tag(text, "status"), summary: tag(text, "summary"), output: tag(text, "output-file"), at });
+      for (const note of text.match(/<task-notification>[\s\S]*?<\/task-notification>/g) ?? []) {
+        const id = tag(note, "task-id"), event = tag(note, "event"), status = tag(note, "status");
+        // A monitor's output comes as events: each in a notice without a status while the monitor runs,
+        // and the last one beside the status of the notice that ends it. The event that says the monitor expired ends it.
+        if (event != null) {
+          const tally = events.get(id) ?? { count: 0 };
+          if (status == null && event.startsWith("[Monitor expired after ")) tally.expired = { at, summary: event };
+          else tally.count += 1;
+          events.set(id, tally);
+        }
+        if (status != null || event == null) notes.set(id, { status, summary: tag(note, "summary"), output: tag(note, "output-file"), at });
       }
     }
   } catch {}
@@ -152,17 +175,30 @@ async function ccTasks(pid, on = null) {
   if (!transcript) return null;
   const dir = transcript.replace(/\.jsonl$/, "");
   // How a task ended: the word of its notice (completed without one), else killed when TaskStop stopped it or the user
-  // did, else completed when its session marked it finished, else gone when it started before
-  // this process (it died with the old one), else running. The transcript holds a notice once
-  // Claude Code has taken it in, so a notice, or a stop by the session, is also its delivery.
+  // did, else expired when it was a monitor whose time ran out, else completed when its session marked it finished,
+  // else gone when it started before this process (it died with the old one), else running. The transcript holds a
+  // notice once Claude Code has taken it in, so a notice, a stop by the session or an expiry is also its delivery.
   const endOf = (id, at, { finished = false, stopped = false } = {}) => {
-    const n = notes.get(id), stop = stops.get(id) ?? (stopped ? at : null);
-    const state = n ? n.status ?? "completed" : (stop != null ? "killed" : finished ? "completed" : at < (session.startedAt ?? 0) ? "gone" : "running");
-    return { state, ended: n?.at ?? stop ?? (finished ? at : null), summary: n?.summary, delivered: Boolean(n) || stop != null };
+    const n = notes.get(id), stop = stops.get(id) ?? (stopped ? at : null), expiry = events.get(id)?.expired;
+    const state = n ? n.status ?? "completed" : (stop != null ? "killed" : expiry ? "expired" : finished ? "completed" : at < (session.startedAt ?? 0) ? "gone" : "running");
+    return { state, ended: n?.at ?? stop ?? expiry?.at ?? (finished ? at : null), summary: n?.summary ?? expiry?.summary, delivered: Boolean(n) || stop != null || Boolean(expiry) };
   };
   const shells = [...launched].map(([id, l]) => {
     const c = commands.get(l.use) ?? {};
     return { kind: "shell", id, label: c.label || c.command || id, command: c.command, output: notes.get(id)?.output ?? l.output, started: c.at ?? l.at, ...endOf(id, l.at) };
+  });
+  // The folder of the output files: the one that the result of the latest background shell names, else the default
+  // folder of the O line, which misses a folder that CLAUDE_CODE_TMPDIR moved.
+  const outputDir = [...launched.values()].map((l) => l.output?.replace(/\/[^/]*$/, "")).filter(Boolean).at(-1) ?? tasksDir;
+  // A monitor, with the count of its events and the time it expires, which is null for a persistent one.
+  const monitors = [...monitorResults].map(([id, w]) => {
+    const c = monitorUses.get(w.use) ?? {};
+    const started = c.at ?? w.at;
+    return {
+      kind: "monitor", id, label: c.label || c.command || id, command: c.command, started,
+      expires: w.persistent ? null : started + w.timeoutMs, events: events.get(id)?.count ?? 0,
+      output: notes.get(id)?.output ?? (outputDir && `${outputDir}/${id}.output`), ...endOf(id, w.at),
+    };
   });
   // A subagent the user stopped is marked so, and gets neither "finished" nor a notice. Older
   // versions of Claude Code mark no subagent "finished", and its notice ends it. A subagent in
@@ -187,7 +223,7 @@ async function ccTasks(pid, on = null) {
       agents: [...agents.filter((a) => a.state === "running"), ...agents.filter((a) => a.state !== "running").reverse()],
     };
   });
-  const tasks = [...subagents, ...shells, ...workflows]
+  const tasks = [...subagents, ...shells, ...monitors, ...workflows]
     .map((x) => ({ ...x, on }))
     .sort((x, y) => (y.state === "running") - (x.state === "running") || (y.ended ?? y.started ?? 0) - (x.ended ?? x.started ?? 0));
   return { status: SESSION_STATUS[session.status] ?? null, tasks };
@@ -197,6 +233,12 @@ async function ccTasks(pid, on = null) {
 const foldKey = (c) => `wf-${c.id}`;
 // A task window's key, in the shared list of task windows and in the resize and close values.
 const taskKey = (id) => `cc-${id}`;
+
+// A monitor's tooltip: its command, its count of events and, while it runs, when it expires.
+const monitorTip = (c) => {
+  const until = c.state !== "running" ? "" : c.expires ? ` · expires ${new Date(c.expires).toLocaleTimeString()}` : " · no timeout";
+  return `monitor: ${c.command ?? c.label} · ${c.events} ${c.events === 1 ? "event" : "events"}${until}`;
+};
 
 // A task leaves the list once its session has the result; a failed one stays until opened.
 const listed = (x, seen, now) =>
@@ -214,6 +256,10 @@ stop() { ${STOP_SCRIPT}; }
 trap 'stop "$f"; kill $t 2>/dev/null; printf "\\nStopped.\\n"; exit 130' INT
 tail -n +1 -f "$1" & t=$!
 wait $t`;
+// What a monitor's window runs: its events as they come, with -F because Claude Code may create the
+// file at the first event. The window has no Stop, because STOP_SCRIPT kills the processes that hold
+// the output file open, and between events no process does. Ctrl-c ends only this terminal.
+const MONITOR_VIEW_SCRIPT = `exec tail -n +1 -F "$1"`;
 
 // Whether a task window closes by itself: when its task ends, and when another tab is chosen.
 const CLOSES = [
@@ -235,7 +281,7 @@ function scrolling(el, text, roomPx) {
 }
 
 // Failed tasks that were opened or stopped, which then leave the list. Shared, because the
-// bar over a shell's terminal is another copy of this mod.
+// bar over the terminal of a shell or a monitor is another copy of this mod.
 const seenTasks = () => new Set(shared("tui-agents.seen-tasks") ?? []);
 function markSeen(id) {
   const seen = seenTasks();
@@ -267,12 +313,57 @@ function forgetTaskWindow(key) {
 // The machine of an address (`vps/t7`), null for this one.
 const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : null);
 
-// The program in the foreground of a terminal ({pid, name, argv, cwd}), on whichever machine it runs.
+// The program in the foreground of a terminal ({pid, name, argv, cwd}), on whichever machine it runs:
+// null when the terminal shows none, and undefined when `hc get` gave no answer, so that the caller keeps what it had.
 async function foreground(address) {
   const r = await exec("hc", ["get", address], { timeout: 10000 }).catch(() => null);
-  try { return JSON.parse(r?.stdout ?? "")?.foreground ?? null; } catch { return null; }
+  if (r?.code !== 0) return undefined;
+  try { return JSON.parse(r.stdout)?.foreground ?? null; } catch { return undefined; }
 }
-const foregroundPid = async (address) => (await foreground(address))?.pid ?? null;
+
+const ASK_LIMIT = 15000;
+const ASK_AGAIN = 60000;
+const ASK_AGAIN_MAX = 30 * 60000;
+// The answer of `call()`, or undefined when the call is still out 15 s after it started, because
+// the 10 s timeout of exec does not always end its call. `asking` holds the calls of one copy of
+// this mod by what they ask, because the timer of a limit belongs to the copy that set it and stops
+// when that copy closes. While a call of `key` is out, answerOf waits for that call instead of
+// starting another, so that the list starts no new call in each round while one never settles.
+// Once the call is past its limit, answerOf gives undefined at once. A minute after a call started,
+// answerOf starts the next call of its key, and each time the earlier call is still out by then,
+// the wait doubles, up to half an hour. An answer that comes after its limit is kept, and the next
+// time answerOf runs for that key, it gives that answer and starts the next call. When the late call
+// took longer than the limit, answerOf does not wait for the next call either.
+function answerOf(cx, asking, key, call) {
+  const out = asking.get(key);
+  if (out?.late) {
+    asking.delete(key);
+    const next = startCall(cx, asking, key, call, ASK_AGAIN);
+    next.waitedFor = !out.late.slow;
+    return Promise.resolve(out.late.answer);
+  }
+  const current = !out || Date.now() - out.at > out.askAgainAfter
+    ? startCall(cx, asking, key, call, out ? Math.min(2 * out.askAgainAfter, ASK_AGAIN_MAX) : ASK_AGAIN)
+    : out;
+  return current.waitedFor ? Promise.race([current.answer, current.limit]) : Promise.resolve(undefined);
+}
+
+// Starts `call()` as the call of `key` in `asking`, which answerOf waits for until 15 s after its start.
+function startCall(cx, asking, key, call, askAgainAfter) {
+  const out = { answer: call(), at: Date.now(), askAgainAfter, waitedFor: true, late: null };
+  out.limit = new Promise((resolve) => {
+    out.timer = cx.timer.after(ASK_LIMIT, () => { out.waitedFor = false; resolve(undefined); });
+  });
+  const settle = (answer) => {
+    out.timer.cancel();
+    if (asking.get(key) !== out) return;
+    if (out.waitedFor) asking.delete(key);
+    else out.late = { answer, slow: Date.now() - out.at > ASK_LIMIT };
+  };
+  out.answer.then(settle, () => settle(undefined));
+  asking.set(key, out);
+  return out;
+}
 
 // Claude Code clears its status when the person switches to another of its sessions with the
 // arrow keys, and reports none on the way back until its next turn, so agents() drops it.
@@ -356,10 +447,12 @@ export default class Agents extends View {
     this.folded = new Set();
     // A resize asked for before this copy started is not done again.
     this.resized = shared("tui-agents.resize")?.n;
-    // Each Claude Code agent's session state, subagents, background shells and workflows, by address.
+    // Each Claude Code agent's session state, subagents, background shells, monitors and workflows, by address.
     this.cc = new Map();
     // The quiet terminals whose turn ended unseen.
     this.unseen = new Set();
+    // The calls of this copy still out (`answerOf`).
+    this.asking = new Map();
     cx.spawn(async () => {
       for (;;) {
         const c = await nextCommand();
@@ -374,7 +467,8 @@ export default class Agents extends View {
       for (;;) {
         this.dirty = false;
         // An error in one round must not end the loop, or every state shown stays as it was.
-        if (await this.loadCc().catch(() => false)) cx.notify();
+        // A call still out after 15 s counts as unread, so every round ends (`answerOf`).
+        if (await this.loadCc(cx).catch(() => false)) cx.notify();
         // A change seen during the reload is read at once.
         if (this.dirty) continue;
         const change = new Promise((resolve) => { this.wake = resolve; });
@@ -465,15 +559,18 @@ export default class Agents extends View {
 
   // Reloads the tasks of every Claude Code agent, here and on other machines; true when any changed.
   // The calls run together, and skip a machine that Herdr cannot reach, so none waits on another.
-  async loadCc() {
+  async loadCc(cx) {
     let changed = false;
     const unreachable = new Set(machines().filter((m) => m.name && m.layout !== "ready").map((m) => m.name));
     const reachable = (address) => !unreachable.has(machineOf(address));
-    // Terminals with a pane that report no status, but still run claude.
     const reporting = new Set(agents().map((a) => a.address));
-    const asked = panes().filter((p) => p.terminal && !reporting.has(p.terminal) && reachable(p.terminal)).map((p) => p.terminal);
-    const fg = new Map((await Promise.all(asked.map(async (t) => [t, await foreground(t)]))).filter(([, f]) => f?.name === "claude"));
-    const quiet = new Set(fg.keys());
+    const open = panes().map((p) => p.terminal).filter(Boolean);
+    // Terminals with a pane that report no status, but still run claude.
+    const asked = open.filter((t) => !reporting.has(t) && reachable(t));
+    const answers = new Map(await Promise.all(asked.map(async (t) => [t, await answerOf(cx, this.asking, `hc get ${t}`, () => foreground(t))])));
+    // A quiet terminal that `hc get` did not answer stays quiet, and so does one on a machine that Herdr cannot reach, which is not asked.
+    const staysQuiet = (t) => this.quiet?.has(t) && !reporting.has(t) && answers.get(t) === undefined;
+    const quiet = new Set(open.filter((t) => answers.get(t)?.name === "claude" || staysQuiet(t)));
     if ([...quiet].join() !== [...(this.quiet ?? [])].join()) changed = true;
     this.quiet = quiet;
     for (const address of this.unseen) if (!quiet.has(address)) this.unseen.delete(address);
@@ -481,9 +578,12 @@ export default class Agents extends View {
     const live = new Set(mine.map((a) => a.address));
     for (const addr of this.cc.keys()) if (!live.has(addr)) changed = this.cc.delete(addr);
     await Promise.all(mine.filter((a) => reachable(a.address)).map(async (a) => {
-      const pid = fg.has(a.address) ? (fg.get(a.address).pid ?? null) : await foregroundPid(a.address);
-      const read = pid ? await ccTasks(pid, machineOf(a.address)) : null;
-      // Files that did not read this time leave the last state in place.
+      const program = answers.has(a.address) ? answers.get(a.address) : await answerOf(cx, this.asking, `hc get ${a.address}`, () => foreground(a.address));
+      // A terminal that `hc get` did not answer, and files that did not read this time, leave the last state in place.
+      if (program === undefined) return;
+      const pid = program?.pid ?? null;
+      const on = machineOf(a.address);
+      const read = pid ? await answerOf(cx, this.asking, `tasks ${on ?? ""}:${pid}`, () => ccTasks(pid, on)) : null;
       if (read === undefined) return;
       const { status = null, tasks = [] } = read ?? {};
       const old = this.cc.get(a.address);
@@ -496,11 +596,13 @@ export default class Agents extends View {
     return changed;
   }
 
-  // A task's window, or the bar over a shell's terminal: it reloads the task while open,
+  // A task's window, or the bar over the terminal of a shell or a monitor: it reloads the task while open,
   // and closes itself when the task ends or another tab is chosen, as the options say.
   watchTask(cx) {
     this.task = null;
     this.lines = [];
+    // The calls of this copy still out (`answerOf`).
+    this.asking = new Map();
     // A workflow's agent answers its workflow alone, so it takes no message.
     if (props().task.kind === "agent" && !props().task.workflow) {
       this.input = InputState.new({ placeholder: "Message to this subagent, through its session" });
@@ -508,14 +610,18 @@ export default class Agents extends View {
     cx.spawn(async (cx) => {
       const { pid, id, kind, terminal, on } = props().task;
       for (;;) {
-        const task = (await ccTasks(pid, on))?.tasks.flatMap((x) => [x, ...(x.agents ?? [])]).find((x) => x.id === id) ?? this.task;
+        // A call still out after 15 s leaves the window as it was, as in the list (`answerOf`).
+        const read = await answerOf(cx, this.asking, `tasks ${on ?? ""}:${pid}`, () => ccTasks(pid, on));
+        const task = read?.tasks.flatMap((x) => [x, ...(x.agents ?? [])]).find((x) => x.id === id) ?? this.task;
         // Only an end seen while open closes it: a task opened after it ended stays to be read.
         if (task?.state === "running") this.sawRunning = true;
         if (this.sawRunning && task.state !== "running" && closes("close-on-end")) return this.close("the task ended");
-        // The shell's output runs in its own terminal under the bar; the window shows the subagent's steps.
-        const tail = !terminal && task?.transcript ? await exec("tail", ["-n", "80", task.transcript], { on }).catch(() => null) : null;
+        // The output of a shell or a monitor runs in its own terminal under the bar; the window shows the subagent's steps.
+        const tail = !terminal && task?.transcript
+          ? await answerOf(cx, this.asking, `tail ${on ?? ""}:${task.transcript}`, () => exec("tail", ["-n", "80", task.transcript], { on, timeout: 10000 }).catch(() => null))
+          : null;
         this.task = task;
-        if (kind === "agent") this.lines = agentSteps(tail?.stdout ?? "").slice(-120);
+        if (kind === "agent" && tail !== undefined) this.lines = agentSteps(tail?.stdout ?? "").slice(-120);
         cx.notify();
         await cx.sleep(2000);
       }
@@ -593,7 +699,7 @@ export default class Agents extends View {
       .when(task.kind === "shell" && task.state === "running", (el) => el
         .child(this.button(t, "stop", "■ Stop", () => this.stop(task)))
         .child(div().text_size(11).text_color(t.dim).child("or ctrl-c")))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(task.kind === "shell" ? "$" : "◇"))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(GLYPH[task.kind] ?? "◇"))
       .child(scrolling(div().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_size(12.5).text_color(t.foreground),
         task.label, (props().task.width ?? 640) - barPx(task)))
       .child(div().flex_none().text_size(11).text_color(t[st] ?? t.dim).child(task.state))
@@ -667,7 +773,7 @@ export default class Agents extends View {
         .when(Boolean(this.note), (el) => el.child(div().text_size(11).text_color(t.dim).child(this.note)))));
   }
 
-  // A shell opens as a terminal that follows its output, under a bar of this mod;
+  // A shell or a monitor opens as a terminal that follows its output, under a bar of this mod;
   // a subagent opens as this mod's window of its steps.
   async openTask(c, pid, agent) {
     const tab = focused()?.tab;
@@ -677,12 +783,13 @@ export default class Agents extends View {
     const task = { ...c, pid, agent, tab, width, height: 440 };
     if (c.kind === "agent") return showTaskWindow(task);
     const where = c.on ? ["--on", c.on] : [];
-    const r = await exec("hc", ["run", "--json", "--bg", "--no-parent", "--no-notify", "--rm", ...where, "--label", `tui-agents.task=${c.id}`, "--", "sh", "-c", VIEW_SCRIPT, "sh", c.output]).catch(() => null);
+    const script = c.kind === "monitor" ? MONITOR_VIEW_SCRIPT : VIEW_SCRIPT;
+    const r = c.output ? await exec("hc", ["run", "--json", "--bg", "--no-parent", "--no-notify", "--rm", ...where, "--label", `tui-agents.task=${c.id}`, "--", "sh", "-c", script, "sh", c.output]).catch(() => null) : null;
     let terminal = null;
     try { terminal = JSON.parse(r?.stdout ?? "").address; } catch {}
     // A terminal on another machine is addressed as machine/tN.
     if (terminal && c.on && !terminal.includes("/")) terminal = `${c.on}/${terminal}`;
-    if (!terminal) return notify({ title: "Could not open the shell's output", body: r?.stderr || c.output, level: "error" });
+    if (!terminal) return notify({ title: `Could not open the ${c.kind}'s output`, body: r?.stderr || c.output || "Claude Code named no output file.", level: "error" });
     showTaskWindow({ ...task, terminal });
   }
 
@@ -733,6 +840,7 @@ export default class Agents extends View {
       .cursor_pointer()
       .hover((el) => el.bg(t.hover))
       .tooltip(c.kind === "shell" ? `$ ${c.command ?? c.id}`
+        : c.kind === "monitor" ? monitorTip(c)
         : c.kind === "workflow" ? `workflow: ${c.summary ?? c.label}`
         : c.workflow ? `${c.phase ? `${c.phase}: ` : ""}${c.label}` : `${c.type ?? "subagent"}: ${c.label}`)
       // A workflow folds its agents; any other task opens its window.
@@ -743,7 +851,7 @@ export default class Agents extends View {
         cx.notify();
       })
       .children(this.treeLines(t, s.lines))
-      .child(div().w(14).mr(6).flex_none().text_size(11).text_color(t.dim).child(c.kind === "shell" ? "$" : c.kind === "workflow" ? "◈" : "◇"))
+      .child(div().w(14).mr(6).flex_none().text_size(11).text_color(t.dim).child(GLYPH[c.kind] ?? "◇"))
       .child(div().flex_1().truncate().text_color(c.state === "running" ? t.foreground : t.muted).child(c.label))
       // A workflow: its agents done of those started, and ▸ when folded.
       .when(c.kind === "workflow", (el) => el.child(div().flex_none().mr(6).text_size(11).text_color(t.dim)
@@ -921,7 +1029,7 @@ export default class Agents extends View {
     };
 
     // The fold chevron; folded, the count too, colored by the most urgent one. The count is of
-    // the agents and shells that ended out of all of them: a workflow counts as all its agents,
+    // the agents, shells and monitors that ended out of all of them: a workflow counts as all its agents,
     // folded or not, and never as a row of its own.
     const fold = (a, subs) => {
       const units = subs.flatMap((s) => (s.cc?.kind === "workflow" ? s.cc.agents.map((g) => ({ cc: g })) : s.cc?.workflow ? [] : [s]));
