@@ -1,1 +1,9 @@
-{ "place": "none", "focusable": true }
+{
+  "place": "none",
+  "focusable": true,
+  "palette": [
+    { "title": "Sidebar: Hide git-ignored files", "command": "tui-sidebar.ignored-hide", "words": "gitignore ignored files tree explorer" },
+    { "title": "Sidebar: Fade git-ignored files", "command": "tui-sidebar.ignored-fade", "words": "gitignore ignored files tree explorer dim" },
+    { "title": "Sidebar: Show git-ignored files", "command": "tui-sidebar.ignored-show", "words": "gitignore ignored files tree explorer" }
+  ]
+}

@@ -3,7 +3,7 @@
 // marks, a name search, the branch, and a click that opens a file in the editor picked at the bottom.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input } from "gpui-base";
-import { spaces, panes, focused, exec, hc, run, readTextFile, watchFolder, theme, settings, window, shared, nextCommand, openOverlay, layoutOptions } from "herdr";
+import { spaces, panes, focused, exec, hc, run, readTextFile, watchFolder, theme, settings, window, shared, setShared, nextCommand, openOverlay, layoutOptions } from "herdr";
 
 // "Panel text" sets the size of the text in px, and the sizes of the mod in px grow with it from 13.
 const panelTextScale = () => Number(layoutOptions().ui_text ?? 13) / 13 || 1;
@@ -33,6 +33,10 @@ function folderMarks(marks) {
 }
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
+// How the tree shows the files and folders that git ignores, kept in the shared value `tui-sidebar.ignored`
+// so that the palette entries of mod.json reach it; fade is the default, as in VS Code.
+const IGNORED = [{ id: "hide", name: "Hide" }, { id: "fade", name: "Fade" }, { id: "show", name: "Show" }];
+const ignoredMode = () => IGNORED.find(m => m.id === shared("tui-sidebar.ignored"))?.id ?? "fade";
 
 async function directory(path, on) {
   if (!on && window()?.platform === "windows") {
@@ -100,13 +104,13 @@ const OPENERS = [
 // The editors that the menu offers for a folder too.
 const FOLDER_EDITORS = ["vscode", "cursor", "zed", "sublime"];
 
-const HINTS = [[["↑↓", "move"], ["←→", "fold"]], [["⏎", "open"], ["r", "refresh"]], [["f", "finder"], ["t", "terminal"]], [["v", "code"], ["m", "menu"]], [[".", "dotfiles"], ["e", "editor"]], [["1", "files"], ["2", "search"]], [["3", "git"], ["b", "hide"]]];
+const HINTS = [[["↑↓", "move"], ["←→", "fold"]], [["⏎", "open"], ["r", "refresh"]], [["f", "finder"], ["t", "terminal"]], [["v", "code"], ["m", "menu"]], [[".", "dotfiles"], ["i", "ignored"]], [["e", "editor"], ["1", "files"]], [["2", "search"], ["3", "git"]], [["b", "hide"]]];
 
 export default class Sidebar extends View {
   init(_props, cx) {
     this.wasFocused = false;
     cx.timer.every(200, cx => { const now = this.handle?.is_focused() ?? false; if (now !== this.wasFocused) { this.wasFocused = now; cx.notify(); } });
-    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "focus") { this.handle.focus(); cx.notify(); } else if (c === "toggle-focus") this.toggleFocus(cx); } });
+    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "focus") { this.handle.focus(); cx.notify(); } else if (c === "toggle-focus") this.toggleFocus(cx); else if (c.startsWith("ignored-")) setShared("tui-sidebar.ignored", c.slice(8)); } });
     this.handle = cx.focus_handle();
     // A cmd-shift-e from the tab bar: one asked for just before this copy started is for it.
     const asked = shared("tui-sidebar.toggle-focus");
@@ -133,7 +137,7 @@ export default class Sidebar extends View {
       input.on("blur", (_e, cx) => { if (this.typing === name) this.typing = null; cx.notify(); });
     }
     this.saved = new Map();
-    this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {}; this.under = new Map();
+    this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {}; this.under = new Map(); this.ignored = new Set();
     this.refresh(cx);
     cx.timer.every(10000, cx => this.refresh(cx));
   }
@@ -166,7 +170,7 @@ export default class Sidebar extends View {
       if (this.context) { if (this.folders.size || this.file) this.saved.set(this.context.key, { folders: this.folders, file: this.file }); else this.saved.delete(this.context.key); }
       const saved = this.saved.get(next);
       this.context = { key: next, cwd, on }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
-      this.pending = new Set(); this.marks = {}; this.under = new Map(); this.show(null); this.watched = null; this.watching?.cancel(); this.watching = null; this.error = null;
+      this.pending = new Set(); this.marks = {}; this.under = new Map(); this.ignored = new Set(); this.show(null); this.watched = null; this.watching?.cancel(); this.watching = null; this.error = null;
       this.loading = false;
       if (saved?.file) this.show(saved.file, cx);
     }
@@ -180,13 +184,15 @@ export default class Sidebar extends View {
           await this.loadFolder(path, context);
         }
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
-        const marks = {};
+        const marks = {}, ignored = new Set();
         if (top?.code === 0) {
           // Writes nothing under .git (index lock, fsmonitor cookie): the folder watch would refresh again.
-          const status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], { cwd, on }).catch(() => null);
+          const status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching"], { cwd, on }).catch(() => null);
           const root = top.stdout.trim();
-          if (status?.code === 0) for (const entry of status.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) {
+          // An ignored folder comes once, as "!! folder/", without the files in it.
+          if (status?.code === 0) for (const entry of status.stdout.split("\0").filter(Boolean).slice(0, 2 * TOTAL)) {
             const xy = entry.slice(0, 2);
+            if (xy === "!!") { ignored.add(`${root}/${entry.slice(3).replace(/\/$/, "")}`); continue; }
             marks[`${root}/${entry.slice(3)}`] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
           }
         }
@@ -200,7 +206,7 @@ export default class Sidebar extends View {
         }
         if (!this.current(context)) return;
         this.branch = branch;
-        this.marks = marks; this.under = folderMarks(marks); this.error = null; this.watch(cwd, cx);
+        this.marks = marks; this.under = folderMarks(marks); this.ignored = ignored; this.error = null; this.watch(cwd, cx);
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally { if (this.context === context) this.loading = false; cx.notify(); }
     });
@@ -248,14 +254,16 @@ export default class Sidebar extends View {
   }
 
 
-  // Every row the tree shows, in order, as { path, entry, depth }.
-  visible(prefix = "", depth = 0, out = []) {
+  // Every row the tree shows, in order, as { path, entry, depth, ignored }; a row under an ignored folder is ignored too.
+  visible(prefix = "", depth = 0, out = [], under = false, mode = ignoredMode()) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (!this.dotfiles && entry.name.startsWith(".")) continue;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-      out.push({ path, entry, depth });
-      if (entry.dir && this.folders.has(path)) this.visible(path, depth + 1, out);
+      const ignored = under || this.ignored.has(`${this.root}/${path}`);
+      if (ignored && mode === "hide") continue;
+      out.push({ path, entry, depth, ignored: ignored && mode === "fade" });
+      if (entry.dir && this.folders.has(path)) this.visible(path, depth + 1, out, ignored, mode);
     }
     return out;
   }
@@ -545,6 +553,7 @@ export default class Sidebar extends View {
     else if (k === "enter" && row) row.entry.dir ? this.toggle(row.path, cx) : this.open(row.path, cx);
     else if (k === "r") this.refresh(cx);
     else if (k === ".") { this.dotfiles = !this.dotfiles; localStorage.setItem("dotfiles", this.dotfiles ? "shown" : "hidden"); this.at = 0; }
+    else if (k === "i") { const at = IGNORED.findIndex(m => m.id === ignoredMode()); setShared("tui-sidebar.ignored", IGNORED[(at + 1) % IGNORED.length].id); this.at = 0; }
     else if (k === "e") this.picking = !this.picking;
     else if (k === "2") { this.view = "search"; this.findInput.focus(); }
     else if (k === "3") run("layout.select", { stack: "panel-body", child: "changes" });
@@ -556,8 +565,8 @@ export default class Sidebar extends View {
   }
 
   // One line of the tree or of the search results.
-  line(id, i, depth, glyph, name, color, mark, t, click, menu = null) {
-    return h_flex().id(id).h(row()).flex_none().pl(cell() * (2 * depth)).pr(cell()).items_center().cursor_pointer()
+  line(id, i, depth, glyph, name, color, mark, t, click, menu = null, faded = false) {
+    return h_flex().id(id).h(row()).flex_none().when(faded, el => el.opacity(0.45)).pl(cell() * (2 * depth)).pr(cell()).items_center().cursor_pointer()
       .when(i === this.at && this.handle.is_focused(), el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .on_click((_e, cx) => { this.at = i; click(cx); })
       .when(Boolean(menu), el => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.at = i; menu(cx); }))
@@ -567,11 +576,11 @@ export default class Sidebar extends View {
   }
 
   tree(t) {
-    return this.visible().map(({ path, entry, depth }, i) => {
+    return this.visible().map(({ path, entry, depth, ignored }, i) => {
       const open = this.folders.has(path), mark = this.mark(path, entry.dir), color = mark ? this.markColor(mark, t) : t.foreground;
       const glyph = h_flex().flex_none().child(div().w(cell() * 2).text_color(t.foreground).child(entry.dir ? (open ? "▾" : "▸") : ""))
         .child(div().w(cell() * 2).text_color(C.icon).child(entry.dir ? (open ? G.open : G.folder) : G.file));
-      return this.line(`row-${path}`, i, depth, glyph, entry.name, color, mark, t, cx => entry.dir ? this.toggle(path, cx) : this.open(path, cx), cx => this.menu(path, entry.dir, cx));
+      return this.line(`row-${path}`, i, depth, glyph, entry.name, color, mark, t, cx => entry.dir ? this.toggle(path, cx) : this.open(path, cx), cx => this.menu(path, entry.dir, cx), ignored);
     });
   }
 
@@ -690,7 +699,13 @@ export default class Sidebar extends View {
         ? this.searchView(t)
         : v_flex().id("sidebar-tree").flex_1().min_h(0).overflow_y_scrollbar().children(this.tree(t))
           .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().px(cell()).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))));
+    const mode = ignoredMode();
     const picker = v_flex().flex_none().mx(cell())
+      .when(this.picking, el => el.child(h_flex().h(row()).items_center().child(div().px(cell()).bg(C.chip).text_color(C.chipText).child("i")).child(div().px(cell()).child("ignored files")))
+        .child(h_flex().mb(row() / 2).children(IGNORED.map(m => div().id(`ignored-${m.id}`).flex_1().h(row()).px(cell()).cursor_pointer()
+          .bg(m.id === mode ? t.selected : C.chip).text_color(C.chipText).hover(s => s.bg(t.hover))
+          .on_click((_e, cx) => { setShared("tui-sidebar.ignored", m.id); this.at = 0; cx.notify(); })
+          .child(`${m.id === mode ? "● " : ""}${m.name}`)))))
       .when(this.picking, el => el.children(choices.map(e => h_flex().id(`editor-${e.id}`).h(row()).px(cell()).cursor_pointer()
         .bg(e.id === editor.id ? t.selected : C.chip).text_color(C.chipText).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { this.editor = e.id; localStorage.setItem("editor", e.id); this.picking = false; cx.notify(); })

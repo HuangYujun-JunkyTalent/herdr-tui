@@ -43,6 +43,10 @@ The theme stays the one you pick in the theme menu, because a layout option cann
 
 The right sidebar keeps the width you drag it to.
 
+The files that git ignores are faded in the file tree at first.
+To hide them or show them like the other files, press i in the sidebar or use its gear menu.
+The command palette, opened with cmd-shift-p, has the same choices as "Sidebar: Hide git-ignored files", "Sidebar: Fade git-ignored files" and "Sidebar: Show git-ignored files", while the sidebar is shown.
+
 ## Requirements
 
 - The font [MesloLGS NF](https://github.com/romkatv/powerlevel10k#fonts), for the text and the Nerd Font icons. Without it, the icons show as boxes.
@@ -80,6 +84,7 @@ The right sidebar keeps the width you drag it to.
 | m | sidebar | Open the menu |
 | 1 / 2 / 3 | sidebar | Files, search, git |
 | e | sidebar | Choose the editor |
+| i | sidebar | Hide, fade or show the files that git ignores, in turn |
 | Escape | sidebar | Go back to the pane |
 | cmd-shift-x | anywhere | Close the newest task window, which leaves the task running |
 | cmd-alt-= or cmd-alt-+ / cmd-alt-- | anywhere | Grow or shrink the newest task window |
