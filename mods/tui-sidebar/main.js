@@ -698,7 +698,8 @@ export default class Sidebar extends View {
       .child(h_flex().id("editor-pick").h(row()).items_center().cursor_pointer().on_click((_e, cx) => { this.picking = !this.picking; cx.notify(); })
         .child(div().px(cell()).bg(C.chip).text_color(C.chipText).child("e")).child(div().px(cell()).child("open in"))
         .child(div().text_color(t.ansi12).font_bold().child(`${editor.name} ${this.picking ? "▾" : "▴"}`)));
-    return div().id("sidebar").size_full().min_h(0).pr(2).py(row() / 2).bg(t.background).text_color(t.foreground).text_size(scaled(13)).line_height(lineHeight())
+    // MesloLGS NF draws the Nerd Font icons, also in the Herdr look, which uses Herdr's own font.
+    return div().id("sidebar").size_full().font_family("MesloLGS NF").min_h(0).pr(2).py(row() / 2).bg(t.background).text_color(t.foreground).text_size(scaled(13)).line_height(lineHeight())
       .track_focus(this.handle).on_mouse_down("left", () => this.handle.focus()).on_key_down((e, cx) => this.key(e, cx))
       // The frame of the TUI: the title sits in the top line, so that line is drawn in two pieces.
       .child(v_flex().id("sidebar-frame").size_full().min_h(0).border_l(1).border_r(1).border_b(1).border_color(edge)

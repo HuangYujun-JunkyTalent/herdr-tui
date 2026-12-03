@@ -91,6 +91,9 @@ export default class Tabs extends View {
     const t = theme();
     const all = spaces();
     this.placeNew(all);
+    // In the Herdr look this bar has no height, and stays only for cmd-shift-e and for new tabs
+    // landing last: the official tab bar shows the tabs and remembers the panel of each space.
+    if (layoutOptions().look === "herdr") return div();
     const space = all.find(p => p.active);
     const shown = space?.tabs ?? [];
     const stop = (_e, cx) => cx.stop_propagation();

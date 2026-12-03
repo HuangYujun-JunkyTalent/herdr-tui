@@ -18,6 +18,27 @@ const density = () => Math.min(1, Number(layoutOptions().density ?? 100) / 100 |
 const spaced = (px) => scaled(Math.max(px * density(), Math.min(px, 18)));
 const padded = (px) => scaled(px * density());
 const lineHeight = () => Math.max(1.1, 1.618 * density());
+// "Look" Herdr rounds the rows and heads the list "Spaces", as the official spaces list does.
+const herdrLook = () => layoutOptions().look === "herdr";
+const corner = () => (herdrLook() ? 7 : 0);
+// "Space marks": a color dot or a colored square with the first letter, else the TUI's ▸ and ·,
+// which the Herdr look replaces with the dot.
+function marks() {
+  const v = layoutOptions().space_marks;
+  return v === "color" || v === "letter" ? v : herdrLook() ? "color" : "tui";
+}
+// The strong colors of the official spaces list, which keep a white letter readable.
+const STRONG = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
+const fillOf = (t, color, letter) => (letter && STRONG[color ?? "ansi6"]) || (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color : t[color ?? "ansi6"] ?? t.ansi6);
+// The leading emoji of a name, or its first letter.
+const EMOJI = /^(?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic}\uFE0F?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*)/u;
+function mark(t, w, color, kind) {
+  if (kind === "letter") return h_flex().size(scaled(18)).flex_none().rounded(5).bg(fillOf(t, color, true))
+    .items_center().justify_center().text_size(scaled(10.5)).font_bold().text_color("#ffffff")
+    .child(EMOJI.exec(w.name)?.[0] ?? ([...w.name][0]?.toUpperCase() ?? "?"));
+  return h_flex().w(scaled(12)).flex_none().items_center().justify_center()
+    .child(div().size(scaled(7)).rounded_full().bg(fillOf(t, color, false)));
+}
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -318,7 +339,7 @@ export default class Spaces extends View {
       const from = keys.indexOf(this.headPressed);
       const stop = (_e, cx) => cx.stop_propagation();
       const head = h_flex().relative().id(`machine-${m ?? "local"}`).h(spaced(26)).flex_none().px(collapsed ? 2 : 8).gap(7).items_center().text_size(scaled(11)).text_color(t.dim)
-        .cursor_pointer().hover(s => s.bg(t.hover))
+        .rounded(corner()).cursor_pointer().hover(s => s.bg(t.hover))
         // As a dragged space: the held header is painted while it moves, and a line marks where it lands.
         .when(this.headPressed === key && this.headOver !== null && this.headOver !== key, el => el.bg("#6272a4"))
         .when(from >= 0 && this.headOver === key && from !== at, el => el.child(
@@ -404,7 +425,7 @@ export default class Spaces extends View {
       .h(rowHeight({ tree }))
       .flex_none()
       .justify_center()
-      .rounded(0)
+      .rounded(corner())
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       // As in the TUI, the held space is painted surface1 while it is dragged.
@@ -441,7 +462,8 @@ export default class Spaces extends View {
           .gap(9)
           .items_center()
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(scaled(13)).text_color(t.dim)))
-          .when(!tree, el => el.child(div().w(scaled(12)).flex_none().text_color(w.active ? t.accent : t.muted).child(w.active ? "▸" : "·")))
+          .when(!tree && marks() === "tui", el => el.child(div().w(scaled(12)).flex_none().text_color(w.active ? t.accent : t.muted).child(w.active ? "▸" : "·")))
+          .when(!tree && marks() !== "tui", el => el.child(mark(t, w, this.colors?.[w.id], marks())))
           .child(div().flex_shrink(0).max_w(scaled(150)).truncate().text_color(t.foreground).child(w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
@@ -454,10 +476,12 @@ export default class Spaces extends View {
       .flex_none()
       .justify_center()
       .gap(4)
-      .when(w.active, (el) => el.bg(t.raised))
+      .rounded(corner())
+      .when(w.active, (el) => el.bg(herdrLook() ? t.selected : t.raised))
       .hover((s) => s.bg(t.hover))
       .on_click(() => run("space.select", { id: w.id }))
-      .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
+      .when(marks() === "tui", el => el.child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1))))
+      .when(marks() !== "tui", el => el.child(mark(t, w, this.colors?.[w.id], marks())))
       .child(div().text_color(tone(t, w.status)).child(glyph(w.status)));
   }
 
@@ -477,9 +501,10 @@ export default class Spaces extends View {
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
+    this.colors = kept;
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(scaled(13)).line_height(lineHeight())
       .child(h_flex().h(spaced(31)).pl(16).pr(10).items_center().justify_between().text_size(scaled(11.5)).text_color(t.dim)
-        .when(!collapsed, el => el.child("machines"))
+        .when(!collapsed, el => el.child(herdrLook() ? div().font_medium().child("Spaces") : "machines"))
         .child(div().id("space-new").size(scaled(26)).flex_none().flex().items_center().justify_center().rounded(0).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(scaled(14)))))
       .child(v_flex().flex_1().min_h(0).px(8).pb(padded(14)).overflow_y_scrollbar().mode("always")

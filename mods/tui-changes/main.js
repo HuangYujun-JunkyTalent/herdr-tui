@@ -233,7 +233,8 @@ export default class Changes extends View {
       .child(h_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
         .child(div().id("commit-message").flex_1().min_w(0).h(spaced(32)).px(10).flex().items_center().rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h_full().text_size(scaled(12)).text_color(t.foreground)))
         .child(div().id("commit").h(spaced(32)).px(14).flex().items_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(scaled(12)).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(this.busy ? "Committing…" : "Commit")));
-    return div().id("tui-changes").size_full().min_h(0).pr(2).py(row() / 2).bg(t.background).text_color(t.foreground).text_size(scaled(13)).line_height(lineHeight())
+    // MesloLGS NF draws the Nerd Font icons, also in the Herdr look, which uses Herdr's own font.
+    return div().id("tui-changes").size_full().font_family("MesloLGS NF").min_h(0).pr(2).py(row() / 2).bg(t.background).text_color(t.foreground).text_size(scaled(13)).line_height(lineHeight())
       .on_mouse_down("left", (_e, cx) => { if (!this.typing) { this.handle.focus(); cx.notify(); } })
       .child(v_flex().size_full().min_h(0).border_l(1).border_r(1).border_b(1).border_color(edge)
         // The top line is at the very top, level with the frame of the terminal, and the title

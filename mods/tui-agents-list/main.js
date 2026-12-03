@@ -451,7 +451,28 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// Agent address -> helpers folded (true) or shown (false), as the person last chose, kept across
+// restarts. Read fresh each time: several copies of this mod share the store.
+function helperChoices() {
+  try {
+    const value = JSON.parse(localStorage.getItem("helpers.folded") ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
+
 export default class Agents extends View {
+  // An agent's subagents, shells, monitors and workflows are folded by the person's own choice,
+  // else by the option "Helpers".
+  helpersFolded(address) {
+    return helperChoices()[address] ?? layoutOptions().helpers === "folded";
+  }
+
+  toggleHelpers(address) {
+    const choices = helperChoices();
+    choices[address] = !this.helpersFolded(address);
+    localStorage.setItem("helpers.folded", JSON.stringify(choices));
+  }
+
   init(_props, cx) {
     if (props()?.sortMenu) return;
     if (props()?.task) return this.watchTask(cx);
@@ -1036,7 +1057,8 @@ export default class Agents extends View {
     const withKids = (a, i) => {
       const subs = collapsed ? [] : this.subs(trees, a, seenIds, now);
       const r = row(a, i, subs);
-      if (this.folded.has(a.address)) return [r];
+      // A helper that needs you shows even when its agent is folded.
+      if (this.helpersFolded(a.address) && !subs.some((s) => this.subStatus(s) === "blocked")) return [r];
       return [r, ...subs.map((s) => (s.cc ? this.ccRow(t, s) : this.subRow(t, s, shown, byPriority)))];
     };
 
@@ -1048,7 +1070,7 @@ export default class Agents extends View {
       const sts = units.map((s) => this.subStatus(s));
       const ended = units.filter((s, i) => (s.cc ? s.cc.state !== "running" : sts[i] !== "working" && sts[i] !== "blocked")).length;
       const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
-      const open = !this.folded.has(a.address);
+      const open = !this.helpersFolded(a.address);
       return div()
         .id(`fold-${a.address}`)
         .h(spaced(18))
@@ -1063,7 +1085,7 @@ export default class Agents extends View {
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => {
           cx.stop_propagation();
-          open ? this.folded.add(a.address) : this.folded.delete(a.address);
+          this.toggleHelpers(a.address);
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(scaled(11)).flex_none())
@@ -1164,7 +1186,7 @@ export default class Agents extends View {
         .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
           .when(subs.length > 0, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
-            this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
+            this.toggleHelpers(a.address);
             cx.notify();
           })).child(pic)))
         .child(text)
@@ -1232,7 +1254,10 @@ export default class Agents extends View {
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_size(scaled(11.5)).font_medium().text_color(t.dim).child("agents"))
+            // "agents 6", or "Agents 6" in the Herdr look: the count of all agents.
+            .child(h_flex().gap(6).items_center().text_size(scaled(11.5)).font_medium().text_color(t.dim)
+              .child(layoutOptions().look === "herdr" ? "Agents" : "agents")
+              .when(list.length > 0, (el) => el.child(div().opacity(0.8).child(String(list.length)))))
             .child(
               div()
                 .id("ag-sort")

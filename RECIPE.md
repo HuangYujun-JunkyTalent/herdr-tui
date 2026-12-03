@@ -24,6 +24,7 @@ Left to right:
      - `changes` (`tui-changes`): the shipped Changes view inside the same frame and icons, so the folder, search and gear icons lead back to `files`.
 3. **Theme** `herdr-tui`: background `#15191f`, foreground `#dcdcdc`, the ANSI colors of an iTerm2 profile, and dracula accents: `#bd93f9` accent, `#f1fa8c` working, `#ff5555` blocked, `#50fa7b` done, `#6272a4` muted.
 4. **Fonts**: MesloLGS NF, 13 px, for terminals and UI.
+   The Herdr look uses Herdr's own fonts, apart from the right sidebar.
    Three options of the layout in Settings › Look change the sizes.
    "Terminal text" sets the terminals to 12, 13, 14, 15 or 16 px.
    "Panel text" sets the text of the mods to 11 to 16 px, and scales their icons, row heights and cell width, the tab bar and the left column by the same factor, the size divided by 13.
@@ -59,20 +60,38 @@ Left to right:
 ## Built from
 
 - **Layout** `layouts/herdr-tui.json`, cloned from the shipped `main` (0.1.12). Root: a row with `theme: "herdr-tui"`, `font` and `ui_font` "MesloLGS NF", `font_size` 13, `terminal_padding` [2, 4], `terminal_menu: "tui-menu"`, and no `titlebar` key, so macOS draws its own title bar. `preview: "layouts/herdr-tui.svg"` is the 320×200 sketch that Settings shows for the layout, drawn in the colors of the theme.
-  The root also declares three `options` of kind `choice`, which Herdr 0.1.19 and later shows in Settings › Look.
+  The root also declares eleven `options` of kind `choice`, which Herdr 0.1.19 and later shows in Settings › Look.
+  When several options set the same field, the last one in file order wins, so the order is part of the design.
   `terminal_text` patches `font_size` of `root`.
   `ui_text` patches the `size` of `tabs` (18 px at 13) and of `sidebar` (232 px at 13).
-  `density` patches the `padding` of `main` and the `gap` and the `padding` of `work-body`.
+  `density` patches the `padding` of `main` and of `work-body` and the `gap` of `sheet`.
+  `look`, with the values `tui` and `herdr`, comes after `density`, whose paddings it overrides.
+  A patch cannot change the content of a block, so the layout holds the blocks of both looks, and `herdr` swaps them with `hidden`.
+  `herdr` clears `font` and `ui_font`, sets `terminal_padding` [6, 18], shows `sidebar-top` and `sidebar-foot-herdr` of `sheet-side`, `tabs-herdr` of `sheet-tabs`, `sheet-right-margin` and `work-bottom`, and hides `sidebar-footer`.
+  It sets `tabs` to 0 px instead of hiding it, because `tui-tabs` must keep running for cmd-shift-e and for new tabs landing last, and it renders nothing in that look.
+  The value `herdr` gives `sheet` the rounded `corners` of the official layout, and the pane frame of `main` a 1 px gap on `border`, `veil` 0.15 and a 32 px header with `program_background`.
+  It never patches `sidebar` or `panel`, because the show, hide and resize commands of the keys and of the fold refuse a field that an option sets.
+  `pane_gaps`, `corners`, `veil` and `pane_headers` come after `look` and override it.
+  Their first choice, `look`, has no patch.
+  Rounded panes set `corners` on the pane frame with `outside: "chrome"`, give `main` the background `chrome`, and clear the corners of `sheet`, because Herdr ignores corners inside a rounded container.
+  The pane header is the shipped `sheet-pane` in both looks, 0 px high unless an option gives it a height, because a patch cannot remove a header.
+  `space_marks`, `helpers` and `sidebar_button` have no patch: `tui-spaces`, `tui-agents-list`, `sheet-side` and `sheet-tabs` read them from `layoutOptions()`, under the keys that the official layout uses.
   Each mod reads `layoutOptions()` and routes its sizes in px through one function `scaled`, its row heights through `spaced`, its padding above and below through `padded`, and its line height through `lineHeight`, the last three of which apply the density.
   `tui-tabs` multiplies the width of the left column by the same factor where it reads it from `layout()`, because `layout()` leaves out the options.
   The right sidebar has no patch, because a patched size cannot be dragged.
   ```
   root (row)
-    sidebar (column, 232 px): brand (hidden), sidebar-lists [spaces: tui-spaces, agents: tui-agents-list], sidebar-footer: workspace-chrome {footer}
+    sidebar (column, 232 px): brand (hidden), sidebar-top: sheet-side {top} (hidden), sidebar-lists [spaces: tui-spaces, agents: tui-agents-list],
+                              sidebar-footer: workspace-chrome {footer}, sidebar-foot-herdr: sheet-side {foot} (hidden)
     work (column): tabs (18 px): tui-tabs
-                   work-body (row, padding [2,4], gap 8):
-                     main: {tab: "active", pane: {radius 0, border, focus accent, lone}}, padding [8.5, 0]
-                     panel (column, 340 px, hidden): panel-body (stack): files: tui-sidebar, changes: tui-changes
+                   tabs-herdr (46 px, hidden): sheet-tabs
+                   work-body (row, padding [2,4]):
+                     sheet-left-margin (8 px, hidden; sheet-tabs shows it while the sidebar is hidden)
+                     sheet (row, gap 8):
+                       main: {tab: "active", pane: {radius 0, border, focus accent, lone, header: sheet-pane 0 px}}, padding [8.5, 0]
+                       panel (column, 340 px, hidden): panel-body (stack): files: tui-sidebar, changes: tui-changes
+                     sheet-right-margin (8 px, hidden)
+                   work-bottom (8 px, hidden)
                    status (hidden): workspace-status
   ```
 - **Theme** `themes/herdr-tui.json`.
@@ -80,12 +99,20 @@ Left to right:
 - **Mods**:
   - `tui-tabs`, from the shipped `tabs`. The cells and colors are those of Herdr 0.9.5 `src/client/shell/tabs.rs`. It calls `tab.select`, `tab.rename`, `tab.move`, `tab.prev` and `tab.next`, and `layout.toggle {id: "panel"}`. It keeps the shipped per-space panel memory. It takes `sidebar-focus` from `nextCommand()` for cmd-shift-e: the sidebar's mod runs only while shown, so the tab bar shows the files view if needed and sets `tui-sidebar.toggle-focus`.
   - `tui-spaces`, from `spaces`.
+    "Space marks" chooses `▸` and `·`, a color dot, or a colored square with the first letter or the leading emoji.
+    The dot takes the color of the space in the shared value `space.colors`, and the square takes the strong color of the official spaces list for that color.
+    In the Herdr look, the mod heads the list "Spaces", rounds the rows and uses the dot unless "Space marks" says otherwise.
   - `tui-agents-list`, from `agents`.
+    The heading of the list counts all agents.
+    "Helpers" folds the subagents, shells, monitors and workflows of each agent at first.
+    A click on the fold is kept per agent in the `localStorage` key `helpers.folded`, and a blocked helper shows under a folded agent.
   - `tui-menu`, from `menu`.
   - `tui-changes`, from `changes`. It sends `setShared("tui-sidebar.open", {view, at})` and `layout.select` to go back to `files`.
   - `tui-sidebar`, from `files`, focusable. It takes `focus` and `toggle-focus` from `nextCommand()`, and toggles its focus when the shared value `tui-sidebar.toggle-focus` changes, also when it has just started.
   - `tui-open`, the popup that gets `{items}` from `tui-sidebar`. Each item is `{label, glyph, key, exec | run}`.
-  - Shipped mods used as they are: `workspace-chrome`, `workspace-status`, `new-menu`, `worktree`.
+  - Shipped mods used as they are: `workspace-chrome`, `workspace-status`, `new-menu`, `worktree`, and for the Herdr look `sheet-side`, `sheet-tabs` and `sheet-pane`.
+    The Files and Changes buttons of `sheet-tabs` select the children `files` and `changes` of `panel-body`, which are `tui-sidebar` and `tui-changes`.
+  - `tui-sidebar` and `tui-changes` set the font MesloLGS NF on their own root, because the Herdr look clears `ui_font` and their icons are Nerd Font glyphs.
 - **Programs** the mods run, on the space's machine unless noted:
   - `git` (status, branch, ahead and behind, diffs, worktree checks), `sh`, `rg` or `grep`, and `perl -pi` for Replace;
   - on this Mac: `open`, `pbcopy`, the CLIs inside VS Code and Cursor (`Contents/Resources/app/bin/code`), and the terminals' own CLIs (WezTerm, kitty, Alacritty);
