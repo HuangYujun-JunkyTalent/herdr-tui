@@ -22,13 +22,24 @@ Then pick herdr-tui under Settings → Layout.
 
 ## Options
 
-From Herdr 0.1.19 on, the herdr-tui card at the top of Settings → Look has three options.
+From Herdr 0.1.19 on, the herdr-tui card at the top of Settings → Look has these options.
 
 | Option | Choices | What it changes |
 |---|---|---|
 | Terminal text | 12 to 16 px, 13 at first | The text of the terminals, the file preview and the diff |
 | Panel text | 11 to 16 px, 13 at first | The text, icons and rows of the tab bar, the machines and agents lists, the right sidebar and the menus, and the width of the left column |
 | Density | Normal, 90 %, 80 %, 70 %, 60 % or 50 % | The height of the rows, the line height and the padding of the lists, the agents panel, the menus and the diff, and the space around the panes |
+| Look | herdr-tui at first, or Herdr | The whole window. Herdr shows the official tab bar, rounded sheet, pane headers and sidebar buttons of the Herdr layout, with the spaces list, the agents list, the right sidebar and the menus of herdr-tui in it |
+| Pane gaps | With the look, Off, 4, 8 or 12 px | The space between split panes |
+| Corners | With the look, Square or Rounded | The corners of the panes |
+| Fade other panes | With the look, Off, 15 %, 30 % or 45 % | How much the panes you are not in fade |
+| Pane headers | With the look, Off, On hover or Always | A header on each pane with its program, folder and git branch |
+| Space marks | With the look, Color or Letter | The mark before each space: `▸` in herdr-tui, a color dot in Herdr, or a colored square with the first letter |
+| Helpers | Show or Folded | Whether the subagents, shells, monitors and workflows of each agent start folded. A fold you click is kept, and a helper that needs you always shows |
+| Sidebar button | Fold to rail or Hide | What the button of the left column does in the Herdr look |
+
+"With the look" takes what the chosen look does.
+The theme stays the one you pick in the theme menu, because a layout option cannot change it.
 
 The right sidebar keeps the width you drag it to.
 
