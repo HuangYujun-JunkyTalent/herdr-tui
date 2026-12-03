@@ -3,7 +3,17 @@
 // marks, a name search, the branch, and a click that opens a file in the editor picked at the bottom.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input } from "gpui-base";
-import { spaces, panes, focused, exec, hc, run, readTextFile, watchFolder, theme, settings, window, shared, nextCommand, openOverlay } from "herdr";
+import { spaces, panes, focused, exec, hc, run, readTextFile, watchFolder, theme, settings, window, shared, nextCommand, openOverlay, layoutOptions } from "herdr";
+
+// "Panel text" sets the size of the text in px, and the sizes of the mod in px grow with it from 13.
+const panelTextScale = () => Number(layoutOptions().ui_text ?? 13) / 13 || 1;
+const scaled = (px) => Math.round(px * panelTextScale() * 4) / 4;
+// "Density" is a percentage that shortens rows, padding above and below, and the line height of the text.
+// A row stays at least 18 px before the scale of the text, and a line at least 1.1 times its text,
+// so that a line still fits. GPUI's own line height is 1.618 times the text.
+const density = () => Math.min(1, Number(layoutOptions().density ?? 100) / 100 || 1);
+const spaced = (px) => scaled(Math.max(px * density(), Math.min(px, 18)));
+const lineHeight = () => Math.max(1.1, 1.618 * density());
 
 function location() {
   const space = spaces().find(s => s.active), f = focused();
@@ -44,7 +54,8 @@ async function directory(path, on) {
 
 // Colors and sizes of herdr-sidebar 0.15.1 in the TUI with the theme dracula, taken from its cells.
 const C = { idleIcon: "#9a9a9a", box: "#7f7f7f", hit: "#ffb86c40", frame: "#6272a4", icon: "#90a4ae", chip: "#32363d", chipText: "#c9ced6", modified: "#ffb86c", added: "#50fa7b", removed: "#ff5555" };
-const CELL = 7.8, ROW = 17;
+// The width of one cell of MesloLGS NF at 13 px, and the height of one row of the tree.
+const cell = () => scaled(7.8), row = () => scaled(17);
 const G = { terminal: "\uf120", code: "\uf121", copy: "\uf0c5", newFile: "\uea7f", newFolder: "\uea80", reload: "\ueb37", collapse: "\ueac5", refresh: "\uf021", clear: "\uf00d", chevron: "\uf078", right: "\uf054", folder: "\uf07b", open: "\uf07c", file: "\uf15b", search: "\uf002", git: "\uf126", gear: "\uf013", branch: "\ue725" };
 
 // The editors the picker supports. The picker lists those found on the machine of the folder:
@@ -229,7 +240,7 @@ export default class Sidebar extends View {
         const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
         this.code?.release(); this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
           value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
-          font_family: settings().font_family, font_size: 12,
+          font_family: settings().font_family, font_size: scaled(12),
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
@@ -364,8 +375,8 @@ export default class Sidebar extends View {
     cx.spawn(async () => {
       const items = await this.menuItems(path, dir);
       if (this.root !== root) return;
-      const height = 10 + items.reduce((h, it) => h + (it.sep ? 9 : 31), 0);
-      openOverlay({ mod: "tui-open", kind: "popup", width: 260, height, props: { items } });
+      const height = 10 + items.reduce((h, it) => h + (it.sep ? 9 : spaced(31)), 0);
+      openOverlay({ mod: "tui-open", kind: "popup", width: scaled(260), height, props: { items } });
     });
   }
 
@@ -546,20 +557,20 @@ export default class Sidebar extends View {
 
   // One line of the tree or of the search results.
   line(id, i, depth, glyph, name, color, mark, t, click, menu = null) {
-    return h_flex().id(id).h(ROW).flex_none().pl(CELL * (2 * depth)).pr(CELL).items_center().cursor_pointer()
+    return h_flex().id(id).h(row()).flex_none().pl(cell() * (2 * depth)).pr(cell()).items_center().cursor_pointer()
       .when(i === this.at && this.handle.is_focused(), el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .on_click((_e, cx) => { this.at = i; click(cx); })
       .when(Boolean(menu), el => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.at = i; menu(cx); }))
       .child(glyph)
       .child(div().flex_1().min_w(0).truncate().text_color(color).child(name))
-      .when(Boolean(mark), el => el.child(div().flex_none().ml(CELL).text_color(color).child("●")));
+      .when(Boolean(mark), el => el.child(div().flex_none().ml(cell()).text_color(color).child("●")));
   }
 
   tree(t) {
     return this.visible().map(({ path, entry, depth }, i) => {
       const open = this.folders.has(path), mark = this.mark(path, entry.dir), color = mark ? this.markColor(mark, t) : t.foreground;
-      const glyph = h_flex().flex_none().child(div().w(CELL * 2).text_color(t.foreground).child(entry.dir ? (open ? "▾" : "▸") : ""))
-        .child(div().w(CELL * 2).text_color(C.icon).child(entry.dir ? (open ? G.open : G.folder) : G.file));
+      const glyph = h_flex().flex_none().child(div().w(cell() * 2).text_color(t.foreground).child(entry.dir ? (open ? "▾" : "▸") : ""))
+        .child(div().w(cell() * 2).text_color(C.icon).child(entry.dir ? (open ? G.open : G.folder) : G.file));
       return this.line(`row-${path}`, i, depth, glyph, entry.name, color, mark, t, cx => entry.dir ? this.toggle(path, cx) : this.open(path, cx), cx => this.menu(path, entry.dir, cx));
     });
   }
@@ -586,18 +597,18 @@ export default class Sidebar extends View {
     const out = [], re = this.matcher();
     for (const hit of this.hits) {
       const shut = this.closedHits.has(hit.path), parts = hit.path.split("/"), name = parts.pop();
-      out.push(h_flex().id(`hit-${hit.path}`).h(ROW + 4).flex_none().px(CELL).gap(CELL).items_center().cursor_pointer().hover(s => s.bg(t.hover))
+      out.push(h_flex().id(`hit-${hit.path}`).h(row() + 4).flex_none().px(cell()).gap(cell()).items_center().cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { shut ? this.closedHits.delete(hit.path) : this.closedHits.add(hit.path); cx.notify(); })
-        .child(div().w(CELL * 1.5).flex_none().text_size(10).text_color(C.idleIcon).child(shut ? G.right : G.chevron))
+        .child(div().w(cell() * 1.5).flex_none().text_size(scaled(10)).text_color(C.idleIcon).child(shut ? G.right : G.chevron))
         .child(div().flex_none().text_color(C.icon).child(G.file))
-        .child(div().flex_none().max_w(160).truncate().child(name))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(parts.join("/")))
-        .child(div().flex_none().px(5).rounded(8).bg(C.chip).text_size(11).text_color(C.chipText).child(String(hit.lines.length))));
+        .child(div().flex_none().max_w(scaled(160)).truncate().child(name))
+        .child(div().flex_1().min_w(0).truncate().text_size(scaled(11)).text_color(t.dim).child(parts.join("/")))
+        .child(div().flex_none().px(5).rounded(8).bg(C.chip).text_size(scaled(11)).text_color(C.chipText).child(String(hit.lines.length))));
       if (shut) continue;
       if (out.length > 600) break;
-      for (const line of hit.lines.slice(0, 50)) out.push(h_flex().id(`hit-${hit.path}:${line.n}`).h(ROW + 2).flex_none().pl(CELL * 4.5).pr(CELL).gap(CELL).items_center().cursor_pointer()
+      for (const line of hit.lines.slice(0, 50)) out.push(h_flex().id(`hit-${hit.path}:${line.n}`).h(row() + 2).flex_none().pl(cell() * 4.5).pr(cell()).gap(cell()).items_center().cursor_pointer()
         .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.open(hit.path, cx, line.n))
-        .child(div().flex_none().min_w(CELL * 3).text_size(11).text_color(t.dim).child(String(line.n)))
+        .child(div().flex_none().min_w(cell() * 3).text_size(scaled(11)).text_color(t.dim).child(String(line.n)))
         .child(div().flex_1().min_w(0).child(this.marked(line.text, re, t))));
     }
     return out;
@@ -605,9 +616,9 @@ export default class Sidebar extends View {
 
   // An input with a frame, as the boxes of VS Code; `toggles` sit inside on the right.
   box(id, input, focused, toggles, t) {
-    return h_flex().id(`box-${id}`).h(ROW + 12).flex_none().px(CELL).gap(CELL / 2).items_center().border_1().border_color(focused ? t.accent : C.box).cursor_text()
+    return h_flex().id(`box-${id}`).h(row() + 12).flex_none().px(cell()).gap(cell() / 2).items_center().border_1().border_color(focused ? t.accent : C.box).cursor_text()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(div().flex_1().min_w(0).child(Input.new(input).text_size(13).text_color(t.foreground)))
+      .child(div().flex_1().min_w(0).child(Input.new(input).text_size(scaled(13)).text_color(t.foreground)))
       .children(toggles);
   }
 
@@ -621,29 +632,29 @@ export default class Sidebar extends View {
 
   searchView(t) {
     const count = this.hits.reduce((n, h) => n + h.lines.length, 0);
-    const iconButton = (id, glyph, tip, click) => div().id(id).px(CELL / 2).cursor_pointer().text_color(C.idleIcon).hover(s => s.text_color(t.foreground)).tooltip(tip).on_click(click).child(glyph);
+    const iconButton = (id, glyph, tip, click) => div().id(id).px(cell() / 2).cursor_pointer().text_color(C.idleIcon).hover(s => s.text_color(t.foreground)).tooltip(tip).on_click(click).child(glyph);
     return v_flex().flex_1().min_h(0)
-      .child(h_flex().h(ROW).flex_none().px(CELL).items_center()
+      .child(h_flex().h(row()).flex_none().px(cell()).items_center()
         .child(div().flex_1().font_bold().child("Search"))
         .child(iconButton("search-refresh", G.refresh, "Refresh", (_e, cx) => this.search(cx)))
         .child(iconButton("search-clear", G.clear, "Clear", (_e, cx) => { this.findInput.set_value(""); this.replaceInput.set_value(""); this.query = ""; this.hits = []; this.confirm = null; cx.notify(); })))
-      .child(v_flex().flex_none().px(CELL * 3).pt(ROW).gap(ROW / 2)
+      .child(v_flex().flex_none().px(cell() * 3).pt(row()).gap(row() / 2)
         .child(this.box("find", this.findInput, this.typing === "find", [this.toggle_("case", "Aa", t), this.toggle_("word", "ab", t), this.toggle_("regex", ".*", t)], t))
         .child(this.box("replace", this.replaceInput, this.typing === "replace",
           [div().id("replace-all").flex_none().px(3).cursor_pointer().text_color(this.hits.length ? C.idleIcon : t.dim).hover(s => s.text_color(t.foreground)).tooltip("Replace all")
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => { if (this.hits.length) { this.confirm = { count, files: this.hits.length }; cx.notify(); } }).child("all")], t)))
-      .when(Boolean(this.confirm), el => el.child(h_flex().flex_none().mx(CELL * 3).mt(ROW / 2).gap(CELL).items_center()
-        .child(div().flex_1().min_w(0).text_size(12).child(`Replace ${this.confirm.count} in ${this.confirm.files} files?`))
-        .child(div().id("replace-yes").px(CELL).bg(t.accent).text_color(t.accent_foreground).cursor_pointer().on_click((_e, cx) => this.replaceAll(cx)).child("Replace"))
-        .child(div().id("replace-no").px(CELL).bg(C.chip).text_color(C.chipText).cursor_pointer().on_click((_e, cx) => { this.confirm = null; cx.notify(); }).child("Cancel"))))
-      .child(div().flex_none().px(CELL * 3).pt(ROW / 2).h(ROW * 1.5).text_size(11).text_color(t.dim)
+      .when(Boolean(this.confirm), el => el.child(h_flex().flex_none().mx(cell() * 3).mt(row() / 2).gap(cell()).items_center()
+        .child(div().flex_1().min_w(0).text_size(scaled(12)).child(`Replace ${this.confirm.count} in ${this.confirm.files} files?`))
+        .child(div().id("replace-yes").px(cell()).bg(t.accent).text_color(t.accent_foreground).cursor_pointer().on_click((_e, cx) => this.replaceAll(cx)).child("Replace"))
+        .child(div().id("replace-no").px(cell()).bg(C.chip).text_color(C.chipText).cursor_pointer().on_click((_e, cx) => { this.confirm = null; cx.notify(); }).child("Cancel"))))
+      .child(div().flex_none().px(cell() * 3).pt(row() / 2).h(row() * 1.5).text_size(scaled(11)).text_color(t.dim)
         .child(this.searching ? "Searching…" : this.query ? `${count} results in ${this.hits.length} files` : ""))
       .child(v_flex().id("sidebar-found").flex_1().min_h(0).overflow_y_scrollbar().children(this.found(t)));
   }
 
   icon(id, glyph, active, click) {
-    return div().id(`view-${id}`).w(CELL * 4).h(ROW * 2).flex_none().flex().items_center().justify_center().cursor_pointer()
+    return div().id(`view-${id}`).w(cell() * 4).h(row() * 2).flex_none().flex().items_center().justify_center().cursor_pointer()
       .text_color(active ? "#ffffff" : C.idleIcon).when(active, el => el.bg(C.box))
       .on_click((_e, cx) => click(cx)).child(glyph);
   }
@@ -654,7 +665,7 @@ export default class Sidebar extends View {
   }
 
   chip(key, label) {
-    return h_flex().flex_none().child(div().px(CELL).bg(C.chip).text_color(C.chipText).child(key)).child(div().px(CELL).child(label));
+    return h_flex().flex_none().child(div().px(cell()).bg(C.chip).text_color(C.chipText).child(key)).child(div().px(cell()).child(label));
   }
 
   render(cx) {
@@ -674,20 +685,20 @@ export default class Sidebar extends View {
     const t = theme(), choices = this.available(), editor = choices.find(e => e.id === this.editor) ?? EDITORS[0];
     const titled = this.file ? this.file : (this.root?.split(/[\\/]/).pop() ?? "").toUpperCase();
     const body = this.file
-      ? (this.code ? Editor.new(this.code).flex_1().min_h(0) : div().px(CELL).text_color(t.dim).child(this.fileError || "Loading file…"))
+      ? (this.code ? Editor.new(this.code).flex_1().min_h(0) : div().px(cell()).text_color(t.dim).child(this.fileError || "Loading file…"))
       : this.view === "search"
         ? this.searchView(t)
         : v_flex().id("sidebar-tree").flex_1().min_h(0).overflow_y_scrollbar().children(this.tree(t))
-          .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().px(CELL).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))));
-    const picker = v_flex().flex_none().mx(CELL)
-      .when(this.picking, el => el.children(choices.map(e => h_flex().id(`editor-${e.id}`).h(ROW).px(CELL).cursor_pointer()
+          .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().px(cell()).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))));
+    const picker = v_flex().flex_none().mx(cell())
+      .when(this.picking, el => el.children(choices.map(e => h_flex().id(`editor-${e.id}`).h(row()).px(cell()).cursor_pointer()
         .bg(e.id === editor.id ? t.selected : C.chip).text_color(C.chipText).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { this.editor = e.id; localStorage.setItem("editor", e.id); this.picking = false; cx.notify(); })
-        .child(div().w(CELL * 2).child(e.id === editor.id ? "●" : "")).child(e.name))))
-      .child(h_flex().id("editor-pick").h(ROW).items_center().cursor_pointer().on_click((_e, cx) => { this.picking = !this.picking; cx.notify(); })
-        .child(div().px(CELL).bg(C.chip).text_color(C.chipText).child("e")).child(div().px(CELL).child("open in"))
+        .child(div().w(cell() * 2).child(e.id === editor.id ? "●" : "")).child(e.name))))
+      .child(h_flex().id("editor-pick").h(row()).items_center().cursor_pointer().on_click((_e, cx) => { this.picking = !this.picking; cx.notify(); })
+        .child(div().px(cell()).bg(C.chip).text_color(C.chipText).child("e")).child(div().px(cell()).child("open in"))
         .child(div().text_color(t.ansi12).font_bold().child(`${editor.name} ${this.picking ? "▾" : "▴"}`)));
-    return div().id("sidebar").size_full().min_h(0).pr(2).py(ROW / 2).bg(t.background).text_color(t.foreground).text_size(13)
+    return div().id("sidebar").size_full().min_h(0).pr(2).py(row() / 2).bg(t.background).text_color(t.foreground).text_size(scaled(13)).line_height(lineHeight())
       .track_focus(this.handle).on_mouse_down("left", () => this.handle.focus()).on_key_down((e, cx) => this.key(e, cx))
       // The frame of the TUI: the title sits in the top line, so that line is drawn in two pieces.
       .child(v_flex().id("sidebar-frame").size_full().min_h(0).border_l(1).border_r(1).border_b(1).border_color(edge)
@@ -695,38 +706,38 @@ export default class Sidebar extends View {
         // The top line is at the very top, level with the frame of the terminal, and the title
         // sits on it, half a row above.
         .child(h_flex().h(1).flex_none().items_start()
-          .child(div().w(CELL).h(1).bg(edge))
-          .child(div().h(ROW).mt(-ROW / 2).px(CELL / 2).flex().items_center().text_color(edge).when(active, el => el.font_bold()).child("Sidebar"))
+          .child(div().w(cell()).h(1).bg(edge))
+          .child(div().h(row()).mt(-row() / 2).px(cell() / 2).flex().items_center().text_color(edge).when(active, el => el.font_bold()).child("Sidebar"))
           .child(div().flex_1().h(1).bg(edge)))
-        .child(div().h(ROW / 2).flex_none())
-        .child(h_flex().h(ROW * 2.5).flex_none().px(CELL).items_center().gap(CELL)
+        .child(div().h(row() / 2).flex_none())
+        .child(h_flex().h(row() * 2.5).flex_none().px(cell()).items_center().gap(cell())
           .child(this.icon("files", G.folder, this.view === "files", cx => { this.view = "files"; this.show(null); cx.notify(); }))
           .child(this.icon("search", G.search, this.view === "search", cx => { this.view = "search"; this.show(null); this.findInput.focus(); cx.notify(); }))
           .child(this.icon("git", G.git, false, () => run("layout.select", { stack: "panel-body", child: "changes" })))
           .child(div().flex_1())
           .child(this.icon("settings", G.gear, this.picking, cx => { this.picking = !this.picking; cx.notify(); })))
-        .when(this.view !== "search" || Boolean(this.file), el => el.child(h_flex().h(ROW).flex_none().px(CELL).gap(CELL)
+        .when(this.view !== "search" || Boolean(this.file), el => el.child(h_flex().h(row()).flex_none().px(cell()).gap(cell())
           .when(Boolean(this.file), el => el.child(div().id("sidebar-back").cursor_pointer().text_color(t.ansi12).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
           .child(div().id("sidebar-root").flex_1().min_w(0).truncate().text_color(t.ansi12).font_bold().child(titled)
             .when(!this.file && this.at === -1 && this.handle.is_focused(), el => el.bg(t.selected))
             .when(!this.file, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
             .when(!this.file, el => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu("", true, cx); })))
-          .when(!this.file && this.view === "files" && (this.overTree || Boolean(this.creating)), el => el.child(h_flex().flex_none().gap(CELL)
+          .when(!this.file && this.view === "files" && (this.overTree || Boolean(this.creating)), el => el.child(h_flex().flex_none().gap(cell())
             .child(this.action("new-file", G.newFile, "New File…", cx => this.startCreate("file", cx), t))
             .child(this.action("new-folder", G.newFolder, "New Folder…", cx => this.startCreate("folder", cx), t))
             .child(this.action("reload", G.reload, "Refresh Explorer", cx => this.refresh(cx), t))
             .child(this.action("collapse", G.collapse, "Collapse Folders in Explorer", cx => this.collapseAll(cx), t))))))
-        .when(Boolean(this.creating), el => el.child(h_flex().h(ROW + 8).flex_none().mx(CELL).px(CELL / 2).gap(CELL).items_center().border_1().border_color(t.accent)
+        .when(Boolean(this.creating), el => el.child(h_flex().h(row() + 8).flex_none().mx(cell()).px(cell() / 2).gap(cell()).items_center().border_1().border_color(t.accent)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .child(div().flex_none().text_color(C.icon).child(this.creating.kind === "folder" ? G.folder : G.file))
-          .when(Boolean(this.creating.parent), el => el.child(div().flex_none().max_w(120).truncate().text_color(t.dim).child(`${this.creating.parent}/`)))
-          .child(div().flex_1().min_w(0).child(Input.new(this.nameInput).text_size(13).text_color(t.foreground)))))
+          .when(Boolean(this.creating.parent), el => el.child(div().flex_none().max_w(scaled(120)).truncate().text_color(t.dim).child(`${this.creating.parent}/`)))
+          .child(div().flex_1().min_w(0).child(Input.new(this.nameInput).text_size(scaled(13)).text_color(t.foreground)))))
         .child(body)
-        .when(Boolean(this.openError), el => el.child(div().px(CELL).text_color(C.removed).child(this.openError)))
-        .when(this.view !== "search", el => el.child(v_flex().flex_none().px(CELL).pt(ROW / 2).children(HINTS.map(pair => h_flex().h(ROW).gap(CELL).children(pair.map(([k, l]) => this.chip(k, l)))))))
-        .child(div().h(ROW / 2).flex_none())
+        .when(Boolean(this.openError), el => el.child(div().px(cell()).text_color(C.removed).child(this.openError)))
+        .when(this.view !== "search", el => el.child(v_flex().flex_none().px(cell()).pt(row() / 2).children(HINTS.map(pair => h_flex().h(row()).gap(cell()).children(pair.map(([k, l]) => this.chip(k, l)))))))
+        .child(div().h(row() / 2).flex_none())
         .child(picker)
-        .child(h_flex().h(ROW).flex_none().px(CELL).items_center()
+        .child(h_flex().h(row()).flex_none().px(cell()).items_center()
           .child(div().flex_1().min_w(0).truncate().child(this.branch ? `${G.branch} ${this.branch.name} ⟳ ${this.branch.behind}↓ ${this.branch.ahead}↑` : ""))
           .child(div().id("sidebar-hide").cursor_pointer().text_color(t.ansi12).font_bold().on_click(() => run("layout.hide", { id: "panel" })).child("«"))));
   }

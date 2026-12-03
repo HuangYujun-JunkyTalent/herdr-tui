@@ -4,7 +4,18 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, terminals, panes, machines, focused, spaces, run, exec, notify, nextCommand, theme, settings, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
+import { agents, terminals, panes, machines, focused, spaces, run, exec, notify, nextCommand, theme, settings, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, layoutOptions } from "herdr";
+
+// "Panel text" sets the size of the text in px, and the sizes of the mod in px grow with it from 13.
+const panelTextScale = () => Number(layoutOptions().ui_text ?? 13) / 13 || 1;
+const scaled = (px) => Math.round(px * panelTextScale() * 4) / 4;
+// "Density" is a percentage that shortens rows, padding above and below, and the line height of the text.
+// A row stays at least 18 px before the scale of the text, and a line at least 1.1 times its text,
+// so that a line still fits. GPUI's own line height is 1.618 times the text.
+const density = () => Math.min(1, Number(layoutOptions().density ?? 100) / 100 || 1);
+const spaced = (px) => scaled(Math.max(px * density(), Math.min(px, 18)));
+const padded = (px) => scaled(px * density());
+const lineHeight = () => Math.max(1.1, 1.618 * density());
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -271,11 +282,11 @@ const closes = (id) => shared(`tui-agents.${id}`) ?? true;
 // A title wider than its room turns round in it, one character every 180 ms: each frame
 // is the title rotated by one, and the box cuts it to its width. The room is guessed from
 // the window's width, less the bar's other parts, at 7.5 px a character of the 12.5 px font.
-const CHAR_PX = 7.5;
+const charPx = () => scaled(7.5);
 // The bar's width besides the title: icons, Stop, the state and ×.
 const barPx = (task) => (task.kind === "shell" && task.state === "running" ? 350 : 220);
 function scrolling(el, text, roomPx) {
-  if (text.length * CHAR_PX <= roomPx) return el.child(text);
+  if (text.length * charPx() <= roomPx) return el.child(text);
   const loop = `${text}     `;
   return el.frames([...loop].map((_, i) => loop.slice(i) + loop.slice(0, i)), 180);
 }
@@ -668,7 +679,7 @@ export default class Agents extends View {
       .id(id)
       .flex_none()
       .px(6)
-      .text_size(11.5)
+      .text_size(scaled(11.5))
       .text_color(t.dim)
       .cursor_pointer()
       .hover((s) => s.text_color(t.foreground))
@@ -686,7 +697,7 @@ export default class Agents extends View {
     return h_flex()
       .w_full()
       .overflow_hidden()
-      .h(28)
+      .h(spaced(28))
       .px(10)
       .gap(8)
       .flex_none()
@@ -698,11 +709,11 @@ export default class Agents extends View {
       // Stop sits on the left, far from ×: closing the window leaves the task running.
       .when(task.kind === "shell" && task.state === "running", (el) => el
         .child(this.button(t, "stop", "■ Stop", () => this.stop(task)))
-        .child(div().text_size(11).text_color(t.dim).child("or ctrl-c")))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(GLYPH[task.kind] ?? "◇"))
-      .child(scrolling(div().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_size(12.5).text_color(t.foreground),
+        .child(div().text_size(scaled(11)).text_color(t.dim).child("or ctrl-c")))
+      .child(div().flex_none().text_size(scaled(11)).text_color(t.dim).child(GLYPH[task.kind] ?? "◇"))
+      .child(scrolling(div().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_size(scaled(12.5)).text_color(t.foreground),
         task.label, (props().task.width ?? 640) - barPx(task)))
-      .child(div().flex_none().text_size(11).text_color(t[st] ?? t.dim).child(task.state))
+      .child(div().flex_none().text_size(scaled(11)).text_color(t[st] ?? t.dim).child(task.state))
       .child(this.button(t, "smaller", "−", () => this.resize(1 / 1.15)))
       .child(this.button(t, "larger", "+", () => this.resize(1.15)))
       .child(this.button(t, "close", "×", () => this.close("×")));
@@ -729,12 +740,12 @@ export default class Agents extends View {
       .child(this.taskBar(t, task))
       .child(v_flex()
         .px(10)
-        .py(6)
+        .py(padded(6))
         .gap(2)
         .flex_none()
         .border_b(1)
         .border_color(t.border)
-        .text_size(11)
+        .text_size(scaled(11))
         .text_color(t.dim)
         .child(div().child(about))
         .when(Boolean(task.summary), (el) => el.child(div().child(task.summary))))
@@ -743,23 +754,23 @@ export default class Agents extends View {
         .flex_1()
         .min_h(0)
         .px(10)
-        .py(6)
+        .py(padded(6))
         .overflow_y_scrollbar()
         .font_family(settings().font_family ?? "MesloLGS NF")
-        .text_size(11.5)
+        .text_size(scaled(11.5))
         .text_color(t.foreground)
         .when(this.lines.length === 0, (el) => el.child(div().text_color(t.dim).child(this.task ? "No steps yet." : "Loading…")))
         .children(this.lines.map((l) => div().whitespace_normal().child(l || " "))))
       .when(Boolean(this.input), (el) => el.child(v_flex()
         .px(10)
-        .py(6)
+        .py(padded(6))
         .gap(4)
         .flex_none()
         .border_t(1)
         .border_color(t.border)
         .child(div()
           .id("message")
-          .h(28)
+          .h(spaced(28))
           .px(8)
           .flex()
           .items_center()
@@ -769,8 +780,8 @@ export default class Agents extends View {
           .cursor_text()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_key_down((e) => { if (e.key === "enter") this.send(task); })
-          .child(Input.new(this.input).h_full().w_full().text_size(12).text_color(t.foreground)))
-        .when(Boolean(this.note), (el) => el.child(div().text_size(11).text_color(t.dim).child(this.note)))));
+          .child(Input.new(this.input).h_full().w_full().text_size(scaled(12)).text_color(t.foreground)))
+        .when(Boolean(this.note), (el) => el.child(div().text_size(scaled(11)).text_color(t.dim).child(this.note)))));
   }
 
   // A shell or a monitor opens as a terminal that follows its output, under a bar of this mod;
@@ -779,7 +790,7 @@ export default class Agents extends View {
     const tab = focused()?.tab;
     markSeen(c.id);
     // Wide enough for the whole title when it fits within 1100 px; a longer one turns round.
-    const width = Math.round(Math.min(1100, Math.max(c.kind === "agent" ? 640 : 720, c.label.length * CHAR_PX + barPx(c) + 24)));
+    const width = Math.round(Math.min(1100, Math.max(c.kind === "agent" ? 640 : 720, c.label.length * charPx() + barPx(c) + 24)));
     const task = { ...c, pid, agent, tab, width, height: 440 };
     if (c.kind === "agent") return showTaskWindow(task);
     const where = c.on ? ["--on", c.on] : [];
@@ -820,7 +831,7 @@ export default class Agents extends View {
 
   // The tree's connector lines in front of a row under an agent.
   treeLines(t, lines) {
-    return lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
+    return lines.map(l => div().self_start().mt(-4).w(scaled(9)).h(scaled(17)).mr(4).flex_none()
       .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
       .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6)));
   }
@@ -833,10 +844,10 @@ export default class Agents extends View {
       .pl(39)
       .pr(8)
       .rounded(0)
-      .h(26)
+      .h(spaced(26))
       .flex_none()
       .items_center()
-      .text_size(12.5)
+      .text_size(scaled(12.5))
       .cursor_pointer()
       .hover((el) => el.bg(t.hover))
       .tooltip(c.kind === "shell" ? `$ ${c.command ?? c.id}`
@@ -851,10 +862,10 @@ export default class Agents extends View {
         cx.notify();
       })
       .children(this.treeLines(t, s.lines))
-      .child(div().w(14).mr(6).flex_none().text_size(11).text_color(t.dim).child(GLYPH[c.kind] ?? "◇"))
+      .child(div().w(scaled(14)).mr(6).flex_none().text_size(scaled(11)).text_color(t.dim).child(GLYPH[c.kind] ?? "◇"))
       .child(div().flex_1().truncate().text_color(c.state === "running" ? t.foreground : t.muted).child(c.label))
       // A workflow: its agents done of those started, and ▸ when folded.
-      .when(c.kind === "workflow", (el) => el.child(div().flex_none().mr(6).text_size(11).text_color(t.dim)
+      .when(c.kind === "workflow", (el) => el.child(div().flex_none().mr(6).text_size(scaled(11)).text_color(t.dim)
         .child(`${c.count}${this.folded.has(foldKey(c)) ? " ▸" : ""}`)))
       .child(this.status(t, { status: st }, true));
   }
@@ -901,7 +912,7 @@ export default class Agents extends View {
   menuRow(t, id, label, checked, onClick, leading = null) {
     return h_flex()
       .id(id)
-      .h(31)
+      .h(spaced(31))
       .px(8)
       .gap(9)
       .when(Boolean(leading), (el) => el.rounded(0))
@@ -911,7 +922,7 @@ export default class Agents extends View {
       .on_click(onClick)
       .when(Boolean(leading), (el) => el.child(leading))
       .child(div().flex_1().child(label))
-      .when(checked, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.foreground)));
+      .when(checked, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(scaled(14)).flex_none().text_color(t.foreground)));
   }
 
   sortMenu(t) {
@@ -921,18 +932,19 @@ export default class Agents extends View {
       .w_full()
       .p(5)
       .bg(t.popover)
-      .text_size(12.8)
-      .child(div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).child("Sort agents"))
+      .text_size(scaled(12.8))
+      .line_height(lineHeight())
+      .child(div().px(8).pt(padded(4)).pb(padded(6)).text_size(scaled(11)).text_color(t.dim).child("Sort agents"))
       .children(SORTS.map((s) => this.menuRow(t, `sort-${s.id}`, s.label, s.id === on, () => {
         setShared("agents.sort", s.id);
         closeOverlay(props().overlay);
-      }, svg(`mods/workspace-chrome/${s.icon}.svg`).size(14).flex_none().text_color(t.muted))))
-      .child(div().px(8).pt(8).pb(6).text_size(11).text_color(t.dim).child("Rows"))
+      }, svg(`mods/workspace-chrome/${s.icon}.svg`).size(scaled(14)).flex_none().text_color(t.muted))))
+      .child(div().px(8).pt(padded(8)).pb(padded(6)).text_size(scaled(11)).text_color(t.dim).child("Rows"))
       .children(ROWS.map((r) => this.menuRow(t, `rows-${r.id}`, r.label, r.id === rows, () => {
         setShared("tui-agents.rows", r.id);
         closeOverlay(props().overlay);
       })))
-      .child(div().px(8).pt(8).pb(6).text_size(11).text_color(t.dim).child("Close task windows"))
+      .child(div().px(8).pt(padded(8)).pb(padded(6)).text_size(scaled(11)).text_color(t.dim).child("Close task windows"))
       .children(CLOSES.map((c) => this.menuRow(t, `closes-${c.id}`, c.label, closes(c.id), () => setShared(`tui-agents.${c.id}`, !closes(c.id)))));
   }
 
@@ -963,11 +975,11 @@ export default class Agents extends View {
       .pl(39)
       .pr(8)
       .rounded(0)
-      .h(26)
+      .h(spaced(26))
       .flex_none()
       .gap(0)
       .items_center()
-      .text_size(12.5)
+      .text_size(scaled(12.5))
       .when(on, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
       .on_click(() => this.peek(k.address))
@@ -980,12 +992,12 @@ export default class Agents extends View {
   // compact: a ! for blocked where a header already says "blocked".
   status(t, a, compact = false) {
     const color = t[a.status] ?? t.dim;
-    if (a.status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
-    if (a.status === "blocked" && compact) return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
-    if (a.status === "blocked") return div().flex_none().px(6).h(18).rounded(0).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).flex().items_center().child("blocked");
+    if (a.status === "working") return svg("mods/workspace-chrome/spinner.svg").size(scaled(12)).mx(1).flex_none().text_color(t.working).spin(900);
+    if (a.status === "blocked" && compact) return div().size(scaled(14)).flex_none().rounded(4).bg(t.blocked + "26").text_size(scaled(10.5)).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
+    if (a.status === "blocked") return div().flex_none().px(6).h(spaced(18)).rounded(0).bg(t.blocked + "26").text_size(scaled(10.5)).font_semibold().text_color(t.blocked).flex().items_center().child("blocked");
     // Idle: a ring; done: a dot.
-    if (a.status === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
-    return div().size(7).mx(3).flex_none().rounded(4).bg(a.status === "done" ? color : t.dim + "00");
+    if (a.status === "idle") return div().size(scaled(7)).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
+    return div().size(scaled(7)).mx(3).flex_none().rounded(4).bg(a.status === "done" ? color : t.dim + "00");
   }
 
   render(cx) {
@@ -1039,13 +1051,13 @@ export default class Agents extends View {
       const open = !this.folded.has(a.address);
       return div()
         .id(`fold-${a.address}`)
-        .h(18)
+        .h(spaced(18))
         .px(3)
         .gap(3)
         .flex()
         .items_center()
         .rounded(4)
-        .text_size(11)
+        .text_size(scaled(11))
         .text_color(open ? t.dim : (t[top] ?? t.dim))
         .cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -1054,7 +1066,7 @@ export default class Agents extends View {
           open ? this.folded.add(a.address) : this.folded.delete(a.address);
           cx.notify();
         })
-        .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
+        .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(scaled(11)).flex_none())
         .when(!open, (el) => el.child(`${ended}/${units.length}`));
     };
 
@@ -1087,7 +1099,7 @@ export default class Agents extends View {
       if (collapsed) {
         return h_flex()
           .id(`ag-${a.address}`)
-          .h(26)
+          .h(spaced(26))
           .px(8)
           .flex_none()
           .items_center()
@@ -1095,7 +1107,7 @@ export default class Agents extends View {
           .hover((s) => s.bg(t.hover))
           .on_click(() => run("pane.focus", { pane: a.pane }))
           .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(t.muted).child(String(i + 1)))
-          .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a, true)));
+          .child(h_flex().w(scaled(14)).flex_none().items_center().justify_center().child(this.status(t, a, true)));
       }
       const when = this.since(a);
       const idle = a.status === "idle" && !a.focused;
@@ -1116,7 +1128,7 @@ export default class Agents extends View {
           this.hovered = null;
           cx.notify();
         })
-        .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
+        .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(scaled(13)));
       // Under a space header the space goes without saying; an automatic tab number says nothing.
       // Without a space header above (priority, pinned) the row names its space.
       // The row leads with the name of its tab, or the agent's own title for a tab without one. Its space, when no space header is above it
@@ -1127,16 +1139,16 @@ export default class Agents extends View {
       // Every row names its machine, this Mac as "Local", as the TUI does.
       const facts = [machine ?? "Local", full ? a.space_name : null, a.program?.name, when ? duration(now - when) : null].filter(Boolean);
       const two = rowStyle() === "two";
-      const nameEl = div().min_w(0).text_size(12).text_color(idle ? t.muted : t.foreground).when(two, el => el.truncate()).child(heading);
-      const factEls = facts.map((f, j) => div().flex_none().text_size(11).text_color(t.dim).child(j === 0 && two ? f : `\u00b7 ${f}`));
+      const nameEl = div().min_w(0).text_size(scaled(12)).text_color(idle ? t.muted : t.foreground).when(two, el => el.truncate()).child(heading);
+      const factEls = facts.map((f, j) => div().flex_none().text_size(scaled(11)).text_color(t.dim).child(j === 0 && two ? f : `\u00b7 ${f}`));
       const text = two
         ? v_flex().flex_1().min_w(0).child(nameEl).child(h_flex().min_w(0).gap(6).overflow_hidden().children(factEls))
         : h_flex().flex_1().min_w(0).flex_wrap().items_baseline().gap_x(6).child(nameEl).children(factEls);
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
-        .py(4)
-        .min_h(30)
+        .py(padded(4))
+        .min_h(spaced(30))
         .flex_none()
         .items_center()
         .gap(9)
@@ -1178,12 +1190,12 @@ export default class Agents extends View {
       return h_flex()
         .id(g.id)
         .px(8)
-        .pt(8)
-        .h(30)
+        .pt(padded(8))
+        .h(spaced(30))
         .flex_none()
         .gap(6)
         .items_center()
-        .text_size(11)
+        .text_size(scaled(11))
         .font_medium()
         .cursor_pointer()
         .hover((s) => s.text_color(t.foreground))
@@ -1196,7 +1208,7 @@ export default class Agents extends View {
         .child(div().flex_1())
         .when(!open, (el) => el
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
-          .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none().text_color(t.dim)));
+          .child(svg("mods/workspace-chrome/chevron-right.svg").size(scaled(11)).flex_none().text_color(t.dim)));
     };
     const rows = collapsed
       ? list.flatMap(withKids)
@@ -1208,44 +1220,45 @@ export default class Agents extends View {
       .bg(t.chrome)
       .border_t(1)
       .border_color(t.border)
-      .text_size(13)
+      .text_size(scaled(13))
+      .line_height(lineHeight())
       .when(!collapsed, (el) =>
         el.child(
           h_flex()
             .px(16)
-            .h(41)
-            .pt(14)
-            .pb(5)
+            .h(spaced(41))
+            .pt(padded(14))
+            .pb(padded(5))
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_size(11.5).font_medium().text_color(t.dim).child("agents"))
+            .child(div().text_size(scaled(11.5)).font_medium().text_color(t.dim).child("agents"))
             .child(
               div()
                 .id("ag-sort")
-                .text_size(11)
+                .text_size(scaled(11))
                 .text_color(t.dim)
                 .hover((s) => s.text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "tui-agents-list", kind: "popup", width: 220, height: 360, props: { sortMenu: true } }))
+                .on_click(() => openOverlay({ mod: "tui-agents-list", kind: "popup", width: scaled(220), height: scaled(360), props: { sortMenu: true } }))
                 .tooltip(`Sort agents: ${sort.label}`)
-                .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(14)),
+                .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(scaled(14))),
             ),
         ),
       )
       .when(list.length === 0 && !collapsed, (el) =>
-        el.child(div().px(12).text_size(12).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
+        el.child(div().px(12).text_size(scaled(12)).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
       .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").children(rows))
       .when(collapsed, (el) =>
         el.child(
           h_flex()
-            .h(28)
+            .h(spaced(28))
             .items_center()
             .justify_center()
             .child(
               div()
                 .id("collapse")
-                .text_size(13)
+                .text_size(scaled(13))
                 .text_color(t.dim)
                 .hover((s) => s.text_color(t.foreground))
                 .on_click(toggleSidebar)

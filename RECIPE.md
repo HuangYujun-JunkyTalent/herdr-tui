@@ -24,6 +24,13 @@ Left to right:
      - `changes` (`tui-changes`): the shipped Changes view inside the same frame and icons, so the folder, search and gear icons lead back to `files`.
 3. **Theme** `herdr-tui`: background `#15191f`, foreground `#dcdcdc`, the ANSI colors of an iTerm2 profile, and dracula accents: `#bd93f9` accent, `#f1fa8c` working, `#ff5555` blocked, `#50fa7b` done, `#6272a4` muted.
 4. **Fonts**: MesloLGS NF, 13 px, for terminals and UI.
+   Three options of the layout in Settings › Look change the sizes.
+   "Terminal text" sets the terminals to 12, 13, 14, 15 or 16 px.
+   "Panel text" sets the text of the mods to 11 to 16 px, and scales their icons, row heights and cell width, the tab bar and the left column by the same factor, the size divided by 13.
+   "Density" is Normal, 90 %, 80 %, 70 %, 60 % or 50 %.
+   It multiplies the row heights of the mods by that factor, down to 18 px before the text factor, and the line height of their text, 1.618 at Normal, down to 1.1.
+   In the agents list and the spaces list it also multiplies the padding above and below, and in the layout the space around the panes.
+   The right sidebar keeps the width that you drag it to.
 
 ## How it behaves
 
@@ -52,6 +59,13 @@ Left to right:
 ## Built from
 
 - **Layout** `layouts/herdr-tui.json`, cloned from the shipped `main` (0.1.12). Root: a row with `theme: "herdr-tui"`, `font` and `ui_font` "MesloLGS NF", `font_size` 13, `terminal_padding` [2, 4], `terminal_menu: "tui-menu"`, and no `titlebar` key, so macOS draws its own title bar. `preview: "layouts/herdr-tui.svg"` is the 320×200 sketch that Settings shows for the layout, drawn in the colors of the theme.
+  The root also declares three `options` of kind `choice`, which Herdr 0.1.19 and later shows in Settings › Look.
+  `terminal_text` patches `font_size` of `root`.
+  `ui_text` patches the `size` of `tabs` (18 px at 13) and of `sidebar` (232 px at 13).
+  `density` patches the `padding` of `main` and the `gap` and the `padding` of `work-body`.
+  Each mod reads `layoutOptions()` and routes its sizes in px through one function `scaled`, its row heights through `spaced`, its padding above and below through `padded`, and its line height through `lineHeight`, the last three of which apply the density.
+  `tui-tabs` multiplies the width of the left column by the same factor where it reads it from `layout()`, because `layout()` leaves out the options.
+  The right sidebar has no patch, because a patched size cannot be dragged.
   ```
   root (row)
     sidebar (column, 232 px): brand (hidden), sidebar-lists [spaces: tui-spaces, agents: tui-agents-list], sidebar-footer: workspace-chrome {footer}

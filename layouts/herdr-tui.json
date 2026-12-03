@@ -5,6 +5,261 @@
     "version": "0.1.12"
   },
   "type": "row",
+  "options": {
+    "terminal_text": {
+      "kind": "choice",
+      "label": "Terminal text",
+      "description": "The text size of the terminals, in px.",
+      "default": "13",
+      "choices": [
+        {
+          "value": "12",
+          "label": "12 px"
+        },
+        {
+          "value": "13",
+          "label": "13 px"
+        },
+        {
+          "value": "14",
+          "label": "14 px"
+        },
+        {
+          "value": "15",
+          "label": "15 px"
+        },
+        {
+          "value": "16",
+          "label": "16 px"
+        }
+      ],
+      "set": {
+        "12": {
+          "root": {
+            "font_size": 12
+          }
+        },
+        "14": {
+          "root": {
+            "font_size": 14
+          }
+        },
+        "15": {
+          "root": {
+            "font_size": 15
+          }
+        },
+        "16": {
+          "root": {
+            "font_size": 16
+          }
+        }
+      }
+    },
+    "ui_text": {
+      "kind": "choice",
+      "label": "Panel text",
+      "description": "The text size of the tab bar, the machines and agents lists, the right sidebar and the menus, in px.",
+      "default": "13",
+      "choices": [
+        {
+          "value": "11",
+          "label": "11 px"
+        },
+        {
+          "value": "12",
+          "label": "12 px"
+        },
+        {
+          "value": "13",
+          "label": "13 px"
+        },
+        {
+          "value": "14",
+          "label": "14 px"
+        },
+        {
+          "value": "15",
+          "label": "15 px"
+        },
+        {
+          "value": "16",
+          "label": "16 px"
+        }
+      ],
+      "set": {
+        "11": {
+          "tabs": {
+            "size": {
+              "px": 15
+            }
+          },
+          "sidebar": {
+            "size": {
+              "px": 196
+            }
+          }
+        },
+        "12": {
+          "tabs": {
+            "size": {
+              "px": 17
+            }
+          },
+          "sidebar": {
+            "size": {
+              "px": 214
+            }
+          }
+        },
+        "14": {
+          "tabs": {
+            "size": {
+              "px": 19
+            }
+          },
+          "sidebar": {
+            "size": {
+              "px": 250
+            }
+          }
+        },
+        "15": {
+          "tabs": {
+            "size": {
+              "px": 21
+            }
+          },
+          "sidebar": {
+            "size": {
+              "px": 268
+            }
+          }
+        },
+        "16": {
+          "tabs": {
+            "size": {
+              "px": 22
+            }
+          },
+          "sidebar": {
+            "size": {
+              "px": 286
+            }
+          }
+        }
+      }
+    },
+    "density": {
+      "kind": "choice",
+      "label": "Density",
+      "description": "How tall the rows, the lines of text and the padding of the lists and menus are, and how much space surrounds the panes, in percent of the usual.",
+      "default": "100",
+      "choices": [
+        {
+          "value": "100",
+          "label": "Normal"
+        },
+        {
+          "value": "90",
+          "label": "90 %"
+        },
+        {
+          "value": "80",
+          "label": "80 %"
+        },
+        {
+          "value": "70",
+          "label": "70 %"
+        },
+        {
+          "value": "60",
+          "label": "60 %"
+        },
+        {
+          "value": "50",
+          "label": "50 %"
+        }
+      ],
+      "set": {
+        "90": {
+          "main": {
+            "padding": [
+              7.5,
+              0
+            ]
+          },
+          "work-body": {
+            "gap": 7,
+            "padding": [
+              2,
+              4
+            ]
+          }
+        },
+        "80": {
+          "main": {
+            "padding": [
+              7.0,
+              0
+            ]
+          },
+          "work-body": {
+            "gap": 6,
+            "padding": [
+              2,
+              3
+            ]
+          }
+        },
+        "70": {
+          "main": {
+            "padding": [
+              6.0,
+              0
+            ]
+          },
+          "work-body": {
+            "gap": 6,
+            "padding": [
+              1,
+              3
+            ]
+          }
+        },
+        "60": {
+          "main": {
+            "padding": [
+              5.0,
+              0
+            ]
+          },
+          "work-body": {
+            "gap": 5,
+            "padding": [
+              1,
+              2
+            ]
+          }
+        },
+        "50": {
+          "main": {
+            "padding": [
+              4.0,
+              0
+            ]
+          },
+          "work-body": {
+            "gap": 4,
+            "padding": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    }
+  },
   "children": [
     {
       "id": "sidebar",

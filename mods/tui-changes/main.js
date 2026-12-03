@@ -1,17 +1,29 @@
 // Modified from the mod `changes` 0.1.12 shipped with the Herdr app, under the Apache License 2.0.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, run, setShared, nextCommand } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, run, setShared, nextCommand, layoutOptions } from "herdr";
+
+// "Panel text" sets the size of the text in px, and the sizes of the mod in px grow with it from 13.
+const panelTextScale = () => Number(layoutOptions().ui_text ?? 13) / 13 || 1;
+const scaled = (px) => Math.round(px * panelTextScale() * 4) / 4;
+// "Density" is a percentage that shortens rows, padding above and below, and the line height of the text.
+// A row stays at least 18 px before the scale of the text, and a line at least 1.1 times its text,
+// so that a line still fits. GPUI's own line height is 1.618 times the text.
+const density = () => Math.min(1, Number(layoutOptions().density ?? 100) / 100 || 1);
+const spaced = (px) => scaled(Math.max(px * density(), Math.min(px, 18)));
+const lineHeight = () => Math.max(1.1, 1.618 * density());
 
 // The frame and the view icons of tui-sidebar, so the icons lead back to its other views.
-const FRAME = "#6272a4", CELL = 7.8, ROW = 17;
+const FRAME = "#6272a4";
+// The width of one cell of MesloLGS NF at 13 px, and the height of one row of the sidebar.
+const cell = () => scaled(7.8), row = () => scaled(17);
 const G = { folder: "\uf07b", search: "\uf002", git: "\uf126", gear: "\uf013" };
 function toSidebar(view) {
   setShared("tui-sidebar.open", { view, at: Date.now() });
   run("layout.select", { stack: "panel-body", child: "files" });
 }
 function icon(id, glyph, active, click) {
-  return div().id(`view-${id}`).w(CELL * 4).h(ROW * 2).flex_none().flex().items_center().justify_center().cursor_pointer()
+  return div().id(`view-${id}`).w(cell() * 4).h(row() * 2).flex_none().flex().items_center().justify_center().cursor_pointer()
     .when(active, el => el.bg(theme().ansi8).font_bold()).on_click(click).child(glyph);
 }
 
@@ -151,7 +163,7 @@ export default class Changes extends View {
 
   setLines(lines) {
     this.rows = diffRows(lines);
-    this.diffWidth = Math.max(300, ...lines.map(line => line.length * 7 + 50));
+    this.diffWidth = Math.max(300, ...lines.map(line => line.length * scaled(7) + 50));
   }
 
   pick(path, cx) {
@@ -184,9 +196,9 @@ export default class Changes extends View {
   }
 
   diffRow({ kind, number, text }, t) {
-    if (kind === "@") return div().w_full().px(12).h(20).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
-    return h_flex().w_full().h(20).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
-      .child(div().w(30).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
+    if (kind === "@") return div().w_full().px(12).h(spaced(20)).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
+    return h_flex().w_full().h(spaced(20)).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
+      .child(div().w(scaled(30)).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
       .child(div().flex_1().min_w(0).truncate().child(text));
   }
 
@@ -195,43 +207,43 @@ export default class Changes extends View {
     const t = theme(), add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
     const edge = this.handle.is_focused() || this.typing ? t.accent : FRAME;
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
-    const inner = v_flex().id("changes").flex_1().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.handle)
+    const inner = v_flex().id("changes").flex_1().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(scaled(13)).track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
       })
-      .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
+      .child(h_flex().h(spaced(42)).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child("Changes"))
-        .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${this.files.length} files`))
-        .child(div().flex_1()).child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`)))
+        .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(scaled(10)).text_color(t.muted).child(`${this.files.length} files`))
+        .child(div().flex_1()).child(div().text_size(scaled(11)).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(scaled(11)).text_color(t.ansi1).child(`−${del}`)))
       .child(v_flex().id("changes-list").flex_none().h(Math.min(200, Math.max(44, this.files.length * 28 + 12))).overflow_y_scrollbar().p(6).border_b(1).border_color(t.border).children(this.files.map((f) => {
         const parts = f.path.split("/"), name = parts.pop();
-        return h_flex().id(`change-${f.path}`).h(28).flex_none().px(8).gap(8).items_center().rounded(7).cursor_pointer().when(this.open === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(f.path, cx))
-          .child(div().w(14).text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.blocked).child(f.status))
-          .child(h_flex().flex_1().min_w(0).child(div().text_color(t.dim).truncate().child(parts.length ? parts.join("/") + "/" : "")).child(div().max_w(260).min_w(0).truncate().child(name)))
-          .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
+        return h_flex().id(`change-${f.path}`).h(spaced(28)).flex_none().px(8).gap(8).items_center().rounded(7).cursor_pointer().when(this.open === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(f.path, cx))
+          .child(div().w(scaled(14)).text_size(scaled(11)).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.blocked).child(f.status))
+          .child(h_flex().flex_1().min_w(0).child(div().text_color(t.dim).truncate().child(parts.length ? parts.join("/") + "/" : "")).child(div().max_w(scaled(260)).min_w(0).truncate().child(name)))
+          .when(f.add > 0, (e) => e.child(div().text_size(scaled(11)).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(scaled(11)).text_color(t.ansi1).child(`−${f.del}`)));
       })).when(!this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder")))))
-      .when(this.limited, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))
-      .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
+      .when(this.limited, el => el.child(div().px(12).py(4).text_size(scaled(11)).text_color(t.dim).child("Showing the first 1,000 changed files")))
+      .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(scaled(11))
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
-          .child(div().w_full().min_w(this.diffWidth).h_full().child(v_virtual_list("changes-diff", this.rows.length, 20, (i) => String(i),
+          .child(div().w_full().min_w(this.diffWidth).h_full().child(v_virtual_list("changes-diff", this.rows.length, spaced(20), (i) => String(i),
             (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t))).size_full())))
         .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())
         .when(!this.open && this.files.length > 0, (e) => e.child(div().absolute().top(6).px(12).text_color(t.dim).child("Select a file to view its changes"))))
-      .when(Boolean(this.note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
+      .when(Boolean(this.note), (e) => e.child(div().px(10).pb(8).text_size(scaled(11)).text_color(t.ansi1).child(this.note)))
       .child(h_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
-        .child(div().id("commit-message").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)))
-        .child(div().id("commit").h(32).px(14).flex().items_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(this.busy ? "Committing…" : "Commit")));
-    return div().id("tui-changes").size_full().min_h(0).pr(2).py(ROW / 2).bg(t.background).text_color(t.foreground).text_size(13)
+        .child(div().id("commit-message").flex_1().min_w(0).h(spaced(32)).px(10).flex().items_center().rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h_full().text_size(scaled(12)).text_color(t.foreground)))
+        .child(div().id("commit").h(spaced(32)).px(14).flex().items_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(scaled(12)).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(this.busy ? "Committing…" : "Commit")));
+    return div().id("tui-changes").size_full().min_h(0).pr(2).py(row() / 2).bg(t.background).text_color(t.foreground).text_size(scaled(13)).line_height(lineHeight())
       .on_mouse_down("left", (_e, cx) => { if (!this.typing) { this.handle.focus(); cx.notify(); } })
       .child(v_flex().size_full().min_h(0).border_l(1).border_r(1).border_b(1).border_color(edge)
         // The top line is at the very top, level with the frame of the terminal, and the title
         // sits on it, half a row above.
         .child(h_flex().h(1).flex_none().items_start()
-          .child(div().w(CELL).h(1).bg(edge))
-          .child(div().h(ROW).mt(-ROW / 2).px(CELL / 2).flex().items_center().text_color(edge).child("Sidebar"))
+          .child(div().w(cell()).h(1).bg(edge))
+          .child(div().h(row()).mt(-row() / 2).px(cell() / 2).flex().items_center().text_color(edge).child("Sidebar"))
           .child(div().flex_1().h(1).bg(edge)))
-        .child(div().h(ROW / 2).flex_none())
-        .child(h_flex().h(ROW * 2.5).flex_none().px(CELL).items_center().gap(CELL)
+        .child(div().h(row() / 2).flex_none())
+        .child(h_flex().h(row() * 2.5).flex_none().px(cell()).items_center().gap(cell())
           .child(icon("files", G.folder, false, () => toSidebar("files")))
           .child(icon("search", G.search, false, () => toSidebar("search")))
           .child(icon("git", G.git, true, () => {}))

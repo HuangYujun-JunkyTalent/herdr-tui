@@ -1,7 +1,7 @@
 // Modified from the mod `tabs` 0.1.12 shipped with the Herdr app, under the Apache License 2.0.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
+import { spaces, run, openOverlay, theme, window, shared, setShared, layout, layoutOptions, settings, nextCommand } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -14,7 +14,11 @@ function find(node, id) {
 
 // Colors and cell width of the tab bar of the Herdr TUI with the theme dracula.
 const TUI = { bar: "#282a36", tab: "#44475a", text: "#828cb4", dim: "#6272a4", active: "#bd93f9" };
-const CELL = 7.8;
+// "Panel text" sets the size of the text in px, and the sizes of the mod in px grow with it from 13.
+const panelTextScale = () => Number(layoutOptions().ui_text ?? 13) / 13 || 1;
+const scaled = (px) => Math.round(px * panelTextScale() * 4) / 4;
+// The width of one cell of MesloLGS NF at 13 px.
+const cell = () => scaled(7.8);
 
 export default class Tabs extends View {
   init(_props, cx) {
@@ -100,7 +104,7 @@ export default class Tabs extends View {
       const label = `${named ? `${i + 1} ${c.name}` : `${i + 1}`}${c.zoomed ? " Z" : ""}`;
       const dot = c.status === "blocked" || c.status === "done";
       const cells = Math.max([...label].length + (dot ? 2 : 0) + 4, 8);
-      return h_flex().id(`tab-${c.id}`).h_full().w(CELL * cells).min_w(0).flex_shrink_1().justify_center().items_center().text_size(13)
+      return h_flex().id(`tab-${c.id}`).h_full().w(cell() * cells).min_w(0).flex_shrink_1().justify_center().items_center().text_size(scaled(13))
         .bg(c.active ? TUI.active : TUI.tab).text_color(c.active ? TUI.bar : named ? TUI.text : TUI.dim)
         .when(c.active && named, el => el.font_bold())
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; this.insert = null; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
@@ -115,31 +119,32 @@ export default class Tabs extends View {
           if (this.pressed === i && this.insert === null) run("tab.select", { id: c.id });
           this.drop(shown, cx);
         })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "tui-menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "tui-menu", kind: "popup", width: scaled(200), props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .child(div().min_w(0).truncate().child(label))
-        .when(dot, el => el.child(div().ml(CELL).flex_none().text_color(c.active ? TUI.bar : t[c.status]).child("●")));
+        .when(dot, el => el.child(div().ml(cell()).flex_none().text_color(c.active ? TUI.bar : t[c.status]).child("●")));
     };
     // The cell between two tabs; it shows the accent bar where a held tab would land.
     // The outer gaps are slim, since the TUI starts the first tab at the edge.
-    const gap = k => div().id(`tab-gap-${k}`).w(k === 0 ? 3 : CELL).h_full().flex_none().flex().justify_center()
+    const gap = k => div().id(`tab-gap-${k}`).w(k === 0 ? 3 : cell()).h_full().flex_none().flex().justify_center()
       .when(this.pressed !== null && this.insert === k, el => el.child(div().w(2).h_full().bg(TUI.active)));
     const strip = shown.flatMap((c, i) => [gap(i), item(c, i)]).concat([gap(shown.length)]);
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
+    // layout() leaves out the options, so the width of the left column is scaled here as "Panel text" scales it.
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
-      ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
+      ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : (sidebar?.size?.px ?? 0) * panelTextScale()))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
     const enabled = shared("workspace.panels") ?? ["files", "changes"];
     this.syncPanel(space, panel, body, enabled);
-    return h_flex().size_full().min_w(0).pl(lightsPadding - 10).items_center().bg(TUI.bar).text_size(13)
+    return h_flex().size_full().min_w(0).pl(lightsPadding - 10).items_center().bg(TUI.bar).text_size(scaled(13))
       .on_mouse_up("left", (_e, cx) => this.drop(shown, cx))
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().overflow_x_scrollbar().children(strip)
-        .child(div().id("tab-new").h_full().px(CELL).flex().items_center().flex_none().text_color(TUI.text).hover(s => s.text_color(TUI.active))
+        .child(div().id("tab-new").h_full().px(cell()).flex().items_center().flex_none().text_color(TUI.text).hover(s => s.text_color(TUI.active))
           .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })).child("+")))
       // Shows or hides the sidebar on the right, as cmd-e does; the TUI's sidebar has no such button.
-      .child(div().id("panel-toggle").h_full().px(CELL).flex().items_center().flex_none().cursor_pointer()
+      .child(div().id("panel-toggle").h_full().px(cell()).flex().items_center().flex_none().cursor_pointer()
         .text_color(panel && !panel.hidden ? TUI.active : TUI.text).hover(s => s.text_color(TUI.active))
         .tooltip(panel && !panel.hidden ? "Hide the sidebar (cmd-e)" : "Show the sidebar (cmd-e)")
         .on_mouse_down("left", stop).on_click(() => run("layout.toggle", { id: "panel" }))

@@ -20,6 +20,18 @@ To install by hand, copy the same folders into `~/.config/herdr-app/` without ov
 Add the section of `keys.json` to your own `keys.json`.
 Then pick herdr-tui under Settings → Layout.
 
+## Options
+
+From Herdr 0.1.19 on, the herdr-tui card at the top of Settings → Look has three options.
+
+| Option | Choices | What it changes |
+|---|---|---|
+| Terminal text | 12 to 16 px, 13 at first | The text of the terminals, the file preview and the diff |
+| Panel text | 11 to 16 px, 13 at first | The text, icons and rows of the tab bar, the machines and agents lists, the right sidebar and the menus, and the width of the left column |
+| Density | Normal, 90 %, 80 %, 70 %, 60 % or 50 % | The height of the rows, the line height and the padding of the lists, the agents panel, the menus and the diff, and the space around the panes |
+
+The right sidebar keeps the width you drag it to.
+
 ## Requirements
 
 - The font [MesloLGS NF](https://github.com/romkatv/powerlevel10k#fonts), for the text and the Nerd Font icons. Without it, the icons show as boxes.
