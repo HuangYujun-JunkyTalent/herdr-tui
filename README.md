@@ -36,6 +36,7 @@ From Herdr 0.1.19 on, the herdr-tui card at the top of Settings → Look has the
 | Pane headers | With the look, Off, On hover or Always | A header on each pane with its program, folder and git branch |
 | Space marks | With the look, Color or Letter | The mark before each space: `▸` in herdr-tui, a color dot in Herdr, or a colored square with the first letter |
 | Helpers | Show or Folded | Whether the subagents, shells, monitors and workflows of each agent start folded. A fold you click is kept, and a helper that needs you always shows |
+| Quiet spaces | Folded or Show | Whether the cmd-p picker lists the spaces where no agent runs, or folds them into one row |
 | Sidebar button | Fold to rail or Hide | What the button of the left column does in the Herdr look |
 
 "With the look" takes what the chosen look does.
@@ -64,6 +65,7 @@ The command palette, opened with cmd-shift-p, has the same choices as "Sidebar: 
 | `mods/tui-spaces` | Machines and spaces, with `▸` for the active space |
 | `mods/tui-agents-list` | Agents led by their tab names, on two lines or one wrapped line, with the subagents, background shells, monitors and workflows of each Claude Code session under it, and the agents of each workflow under the workflow, each opening a window of its own |
 | `mods/tui-menu` | The right-click menu, with one highlight for both mouse and keys |
+| `mods/tui-picker` | The cmd-p picker, whose tabs read as in the agents list: the agent's title, then the machine, the program, the time and the helpers |
 | `mods/tui-sidebar` | The file tree, VS Code-style search and replace, and the editor picker |
 | `mods/tui-changes` | The git changes, in the frame of the sidebar |
 | `mods/tui-open` | The sidebar's right-click menu: Finder, terminals, editors, copy path |
