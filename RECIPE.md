@@ -96,7 +96,7 @@ Left to right:
                    status (hidden): workspace-status
   ```
 - **Theme** `themes/herdr-tui.json`.
-- **Keys** `keys.json`: the section `layout:herdr-tui` with `cmd-e: layout.toggle:panel`, `cmd-shift-e: tui-tabs.sidebar-focus`, `cmd-shift-x: tui-agents-list.close-task`, `cmd-alt-=` and `cmd-alt-+: tui-agents-list.grow-task`, and `cmd-alt--: tui-agents-list.shrink-task`.
+- **Keys** `keys.json`: the section `layout:herdr-tui` with `cmd-e: layout.toggle:panel`, `cmd-p: mod.open:tui-picker`, `cmd-shift-e: tui-tabs.sidebar-focus`, `cmd-shift-x: tui-agents-list.close-task`, `cmd-alt-=` and `cmd-alt-+: tui-agents-list.grow-task`, and `cmd-alt--: tui-agents-list.shrink-task`.
 - **Mods**:
   - `tui-tabs`, from the shipped `tabs`. The cells and colors are those of Herdr 0.9.5 `src/client/shell/tabs.rs`. It calls `tab.select`, `tab.rename`, `tab.move`, `tab.prev` and `tab.next`, and `layout.toggle {id: "panel"}`. It keeps the shipped per-space panel memory. It takes `sidebar-focus` from `nextCommand()` for cmd-shift-e: the sidebar's mod runs only while shown, so the tab bar shows the files view if needed and sets `tui-sidebar.toggle-focus`.
   - `tui-spaces`, from `spaces`.
@@ -108,6 +108,10 @@ Left to right:
     "Helpers" folds the subagents, shells, monitors and workflows of each agent at first.
     A click on the fold is kept per agent in the `localStorage` key `helpers.folded`, and a blocked helper shows under a folded agent.
   - `tui-menu`, from `menu`.
+  - `tui-picker`, from `picker`, opened by cmd-p in place of the shipped picker.
+    A tab with an agent leads with the name that the agents list gives it: the tab's name, or the agent's own title when nobody named the tab.
+    Under the name come the machine ("Local" for this one), the programs, the time since an agent of the tab last changed state (`since` of `agents()`), and the count of its helpers, joined by ` · `.
+    The program's icon sits before the name, and a tab without an agent keeps one line.
   - `tui-changes`, from `changes`. It sends `setShared("tui-sidebar.open", {view, at})` and `layout.select` to go back to `files`.
   - `tui-sidebar`, from `files`, focusable. It takes `focus` and `toggle-focus` from `nextCommand()`, and toggles its focus when the shared value `tui-sidebar.toggle-focus` changes, also when it has just started.
   - `tui-open`, the popup that gets `{items}` from `tui-sidebar`. Each item is `{label, glyph, key, exec | run}`.
