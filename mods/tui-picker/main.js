@@ -9,7 +9,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, spaces, terminals, panes, run, hc, theme, settings, props, closeOverlay, openOverlay, shared, setShared } from "herdr";
+import { agents, spaces, terminals, panes, run, hc, theme, settings, props, layoutOptions, closeOverlay, openOverlay, shared, setShared } from "herdr";
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
@@ -133,7 +133,9 @@ export default class Picker extends View {
       for (const c of p.ctxs) out.push({ kind: "ctx", ...c });
     };
     busy.forEach(add);
-    if (quiet.length) {
+    // The option "Quiet spaces" lists them, or folds them into one row that opens them.
+    if (layoutOptions().quiet_spaces === "show") quiet.forEach(add);
+    else if (quiet.length) {
       out.push({ kind: "earlier", count: quiet.length });
       if (this.showEarlier || f) quiet.forEach(add);
     }

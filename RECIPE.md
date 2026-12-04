@@ -112,6 +112,7 @@ Left to right:
     A tab with an agent leads with the name that the agents list gives it: the tab's name, or the agent's own title when nobody named the tab.
     Under the name come the machine ("Local" for this one), the programs, the time since an agent of the tab last changed state (`since` of `agents()`), and the count of its helpers, joined by ` · `.
     The program's icon sits before the name, and a tab without an agent keeps one line.
+    "Quiet spaces" lists the spaces where no agent is running, or folds them into the row "earlier", as the shipped picker does, which is the default.
   - `tui-changes`, from `changes`. It sends `setShared("tui-sidebar.open", {view, at})` and `layout.select` to go back to `files`.
   - `tui-sidebar`, from `files`, focusable. It takes `focus` and `toggle-focus` from `nextCommand()`, and toggles its focus when the shared value `tui-sidebar.toggle-focus` changes, also when it has just started.
   - `tui-open`, the popup that gets `{items}` from `tui-sidebar`. Each item is `{label, glyph, key, exec | run}`.

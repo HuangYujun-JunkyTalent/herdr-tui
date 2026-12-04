@@ -677,6 +677,22 @@
         }
       ]
     },
+    "quiet_spaces": {
+      "kind": "choice",
+      "label": "Quiet spaces",
+      "description": "Whether the cmd-p picker lists the spaces where no agent is running, or folds them into one row that opens them.",
+      "default": "folded",
+      "choices": [
+        {
+          "value": "folded",
+          "label": "Folded"
+        },
+        {
+          "value": "show",
+          "label": "Show"
+        }
+      ]
+    },
     "sidebar_button": {
       "kind": "choice",
       "label": "Sidebar button",
