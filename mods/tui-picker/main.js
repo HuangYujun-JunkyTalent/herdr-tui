@@ -88,15 +88,20 @@ export default class Picker extends View {
     this.at = null;
     this.scroll = 0;
     this.showEarlier = false;
-    this.machines = [];
+    // The connected machines, which the spaces list shares, so that their rows are there at once.
+    // Without the spaces list, hc answers and the rows come after.
+    const connected = (list) => list.filter((m) => m.state === "connected" && !m.temporary).map((m) => m.name);
+    const known = shared("tui-spaces.machines");
+    this.machines = known ? connected(known) : [];
     this.handle = cx.focus_handle();
-    cx.spawn(async (cx) => {
-      try {
-        const r = await hc(["machine", "ls", "--json"]);
-        if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => m.state === "connected" && !m.temporary).map((m) => m.name);
-      } catch {}
-      cx.notify();
-    });
+    if (!known)
+      cx.spawn(async (cx) => {
+        try {
+          const r = await hc(["machine", "ls", "--json"]);
+          if (r.code === 0) this.machines = connected(JSON.parse(r.stdout).machines ?? []);
+        } catch {}
+        cx.notify();
+      });
   }
 
   close() {

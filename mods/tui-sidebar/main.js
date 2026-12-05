@@ -336,8 +336,14 @@ export default class Sidebar extends View {
   }
 
   // The machine of `hc machine ls --json` that `on` names, with its SSH target.
-  machineFor(r, on) {
-    return (JSON.parse(r.stdout).machines ?? []).find(m => m.name === on || m.id === on || m.host === on);
+  // The spaces list shares the list, so that a menu need not wait for hc; without it, hc is asked.
+  async machineFor(on) {
+    let list = shared("tui-spaces.machines");
+    if (!list?.some(m => m.name === on || m.id === on || m.host === on)) {
+      const r = await hc(["machine", "ls", "--json"]).catch(() => null);
+      list = r?.code === 0 ? JSON.parse(r.stdout).machines ?? [] : [];
+    }
+    return list.find(m => m.name === on || m.id === on || m.host === on);
   }
 
   // The right-click menu of a row, or of the root folder when `path` is "": its folder in Finder,
@@ -349,8 +355,7 @@ export default class Sidebar extends View {
     const apps = this.found_.get("")?.apps ?? {};
     let target = null;
     if (on) {
-      const r = await hc(["machine", "ls", "--json"]).catch(() => null);
-      target = (r ? this.machineFor(r, on) : null)?.target ?? null;
+      target = (await this.machineFor(on).catch(() => null))?.target ?? null;
     }
     const items = [], sep = () => { if (items.length && !items[items.length - 1].sep) items.push({ sep: true }); };
     if (!on) {
@@ -418,7 +423,7 @@ export default class Sidebar extends View {
         const app = this.found_.get("")?.apps[editor.id];
         let command;
         if (on) {
-          const m = this.machineFor(await hc(["machine", "ls", "--json"]), on);
+          const m = await this.machineFor(on);
           if (!m) throw new Error(`No SSH target for ${on}`);
           command = [`${app}/${editor.cli}`, ["--remote", `ssh-remote+${m.target}`, ...(line ? ["--goto", `${full}:${line}`] : [full])]];
         } else if (editor.system) command = ["open", [full]];

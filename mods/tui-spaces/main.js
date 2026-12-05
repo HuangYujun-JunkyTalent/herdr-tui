@@ -156,7 +156,15 @@ export default class Spaces extends View {
 
   refreshMachines(cx) {
     cx.spawn(async cx => {
-      try { const r = await hc(["machine", "ls", "--json"]); if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary); } catch {}
+      try {
+        const r = await hc(["machine", "ls", "--json"]);
+        if (r.code === 0) {
+          const all = JSON.parse(r.stdout).machines ?? [];
+          this.machines = all.filter((m) => !m.temporary);
+          // The picker and the sidebar read the list from here, so their menus need not wait for hc.
+          if (JSON.stringify(all) !== JSON.stringify(shared("tui-spaces.machines") ?? null)) setShared("tui-spaces.machines", all);
+        }
+      } catch {}
       cx.notify();
     });
   }
