@@ -287,8 +287,12 @@ export default class Spaces extends View {
   }
 
   menu(w) {
+    // The menu takes the checkout this list already knows, so its items are all there at once:
+    // "main" (a repo's own), "linked" (a worktree), or null (no repo, or not known yet).
+    const g = this.git[where(w, panes())];
+    const git = g ? (g.linked ? "linked" : "main") : null;
     // A popup is as tall as its items; height is only the most.
-    openOverlay({ mod: "tui-menu", kind: "popup", width: scaled(200), height: scaled(260), props: { tab: "space", target: { id: w.id } } });
+    openOverlay({ mod: "tui-menu", kind: "popup", width: scaled(200), height: scaled(260), props: { tab: "space", target: { id: w.id, git } } });
   }
 
   // Spaces in order, each worktree space moved under its main checkout's.

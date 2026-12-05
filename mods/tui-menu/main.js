@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, layoutOptions } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, terminals, layoutOptions } from "herdr";
 
 // "Panel text" sets the size of the text in px, and the sizes of the mod in px grow with it from 13.
 const panelTextScale = () => Number(layoutOptions().ui_text ?? 13) / 13 || 1;
@@ -18,22 +18,7 @@ const density = () => Math.min(1, Number(layoutOptions().density ?? 100) / 100 |
 const spaced = (px) => scaled(Math.max(px * density(), Math.min(px, 18)));
 const lineHeight = () => Math.max(1.1, 1.618 * density());
 
-// Where a space is now: its first terminal's live folder, else where it was made.
-function place(s) {
-  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
-}
-
-// A space's checkout: "main" (a repo's own), "linked" (a worktree), or null.
-async function checkout(folder, on) {
-  const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: folder, on });
-  if (top.code !== 0) return null;
-  const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on });
-  if (common.code !== 0) return null;
-  return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
-}
-
-function items(p, git) {
+function items(p) {
   p = p ?? {};
   const tg = p.target ?? {};
   switch (p.tab) {
@@ -65,13 +50,16 @@ function items(p, git) {
         ["New tab", "tab.new", { space: tg.space }],
         ["Close", "tab.close", { id: tg.id }],
       ];
-    case "space":
+    case "space": {
+      // The spaces list passes the checkout it knows: "main" (a repo's own), "linked" (a worktree), or null.
+      const git = tg.git;
       return [
         ["Rename", "space.rename", { id: tg.id }],
         ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
         ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
         ["Close", "space.close", { id: tg.id }],
       ];
+    }
     default:
       return [
         ["New space", "space.new", {}],
@@ -100,21 +88,12 @@ function shortcut(name, args) {
 export default class Menu extends View {
   init(_props, cx) {
     this.at = 0;
-    this.git = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
-    const p = props();
-    const space = p?.tab === "space" && spaces().find((s) => s.id === p.target?.id);
-    const folder = space && place(space);
-    if (folder)
-      cx.spawn(async (cx) => {
-        this.git = await checkout(folder, space.machine).catch(() => null);
-        cx.notify();
-      });
   }
 
   choose(i, cx) {
-    const it = items(props(), this.git)[i];
+    const it = items(props())[i];
     if (!it) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
@@ -123,7 +102,7 @@ export default class Menu extends View {
 
   render(cx) {
     const t = theme();
-    const list = items(props(), this.git);
+    const list = items(props());
     return v_flex()
       .id("menu")
       .track_focus(this.handle)
