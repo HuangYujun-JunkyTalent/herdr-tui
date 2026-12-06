@@ -38,6 +38,7 @@ From Herdr 0.1.19 on, the herdr-tui card at the top of Settings → Look has the
 | Helpers | Show or Folded | Whether the subagents, shells, monitors and workflows of each agent start folded. A fold you click is kept, and a helper that needs you always shows |
 | Quiet spaces | Folded or Show | Whether the cmd-p picker lists the spaces where no agent runs, or folds them into one row |
 | Sidebar button | Fold to rail or Hide | What the button of the left column does in the Herdr look |
+| Sidebar keys | cmd-e shows or cmd-e focuses | Whether cmd-e shows or hides the right sidebar and cmd-shift-e moves the keyboard to it, or the other way round |
 
 "With the look" takes what the chosen look does.
 The theme stays the one you pick in the theme menu, because a layout option cannot change it.
@@ -91,6 +92,9 @@ The command palette, opened with cmd-shift-p, has the same choices as "Sidebar: 
 | cmd-shift-x | anywhere | Close the newest task window, which leaves the task running |
 | cmd-alt-= or cmd-alt-+ / cmd-alt-- | anywhere | Grow or shrink the newest task window |
 | ctrl-c | shell window | Stop the shell, as ■ Stop does |
+
+The option "Sidebar keys" swaps cmd-e and cmd-shift-e.
+If you merged `keys.json` before this option came, merge it again, because cmd-e now goes to the tab bar's mod.
 
 ## What the mods run
 

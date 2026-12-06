@@ -693,6 +693,22 @@
         }
       ]
     },
+    "sidebar_keys": {
+      "kind": "choice",
+      "label": "Sidebar keys",
+      "description": "Whether cmd-e shows or hides the right sidebar and cmd-shift-e moves the keyboard to it, or the other way round.",
+      "default": "normal",
+      "choices": [
+        {
+          "value": "normal",
+          "label": "cmd-e shows"
+        },
+        {
+          "value": "swapped",
+          "label": "cmd-e focuses"
+        }
+      ]
+    },
     "sidebar_button": {
       "kind": "choice",
       "label": "Sidebar button",

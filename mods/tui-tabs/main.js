@@ -19,24 +19,33 @@ const panelTextScale = () => Number(layoutOptions().ui_text ?? 13) / 13 || 1;
 const scaled = (px) => Math.round(px * panelTextScale() * 4) / 4;
 // The width of one cell of MesloLGS NF at 13 px.
 const cell = () => scaled(7.8);
+// The option "Sidebar keys": swapped makes cmd-e focus the sidebar and cmd-shift-e show or hide it.
+const swapped = () => layoutOptions().sidebar_keys === "swapped";
 
 export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
-    // cmd-shift-e comes here, because the tab bar is always shown and the sidebar's mod runs only
-    // while it shows: the bar shows the files view, and the sidebar then toggles its focus.
+    // cmd-e and cmd-shift-e come here, because the tab bar is always shown and the sidebar's mod runs
+    // only while it shows. The option "Sidebar keys" swaps them. To focus, the bar shows the files
+    // view, and the sidebar then toggles its focus. "sidebar-focus" is the name in older keys.json.
     cx.spawn(async () => {
       for (;;) {
-        if ((await nextCommand()) !== "sidebar-focus") continue;
-        const root = layout(), panel = find(root, "panel"), body = find(root, "panel-body");
-        if (!panel || panel.hidden || body?.active !== "files") {
-          run("layout.select", { stack: "panel-body", child: "files" });
-          run("layout.show", { id: "panel" });
-        }
-        setShared("tui-sidebar.toggle-focus", Date.now());
+        const c = await nextCommand();
+        if (c !== "cmd-e" && c !== "cmd-shift-e" && c !== "sidebar-focus") continue;
+        if ((c === "cmd-e") === swapped()) this.focusSidebar();
+        else run("layout.toggle", { id: "panel" });
       }
     });
+  }
+
+  focusSidebar() {
+    const root = layout(), panel = find(root, "panel"), body = find(root, "panel-body");
+    if (!panel || panel.hidden || body?.active !== "files") {
+      run("layout.select", { stack: "panel-body", child: "files" });
+      run("layout.show", { id: "panel" });
+    }
+    setShared("tui-sidebar.toggle-focus", Date.now());
   }
 
   // The side panel is remembered per space: switching shows that space's choice
@@ -91,7 +100,7 @@ export default class Tabs extends View {
     const t = theme();
     const all = spaces();
     this.placeNew(all);
-    // In the Herdr look this bar has no height, and stays only for cmd-shift-e and for new tabs
+    // In the Herdr look this bar has no height, and stays only for cmd-e, cmd-shift-e and for new tabs
     // landing last: the official tab bar shows the tabs and remembers the panel of each space.
     if (layoutOptions().look === "herdr") return div();
     const space = all.find(p => p.active);
@@ -146,10 +155,11 @@ export default class Tabs extends View {
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().overflow_x_scrollbar().children(strip)
         .child(div().id("tab-new").h_full().px(cell()).flex().items_center().flex_none().text_color(TUI.text).hover(s => s.text_color(TUI.active))
           .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })).child("+")))
-      // Shows or hides the sidebar on the right, as cmd-e does; the TUI's sidebar has no such button.
+      // Shows or hides the sidebar on the right, as cmd-e does (cmd-shift-e when the option "Sidebar
+      // keys" swaps them); the TUI's sidebar has no such button.
       .child(div().id("panel-toggle").h_full().px(cell()).flex().items_center().flex_none().cursor_pointer()
         .text_color(panel && !panel.hidden ? TUI.active : TUI.text).hover(s => s.text_color(TUI.active))
-        .tooltip(panel && !panel.hidden ? "Hide the sidebar (cmd-e)" : "Show the sidebar (cmd-e)")
+        .tooltip(`${panel && !panel.hidden ? "Hide" : "Show"} the sidebar (${swapped() ? "cmd-shift-e" : "cmd-e"})`)
         .on_mouse_down("left", stop).on_click(() => run("layout.toggle", { id: "panel" }))
         .child(panel && !panel.hidden ? "\u00bb" : "\u00ab"))
       .when(w?.buttons, el => el.child(button("minimize", "−", () => run("window.minimize")))

@@ -42,6 +42,7 @@ Left to right:
 - **Menus** (`tui-menu`, also the terminal menu): one highlight only. The pointer moves the same choice as ↑/↓.
 - **Right sidebar**:
   - cmd-e shows or hides it. cmd-shift-e shows it, gives it the keyboard, and on a second press gives the keyboard back to the pane that had it; Escape does the same. cmd-alt-arrows (`pane.go`) also reach it.
+    The option "Sidebar keys" (`sidebar_keys`, `normal` or `swapped`, `normal` at first) swaps the two keys, and the tooltip of the tab bar's sidebar button names the key that shows or hides it.
   - It remembers per space whether it's open, and which of files and changes it shows.
   - **Tree**: `▸`/`▾` folders and file glyphs. Git marks color names (M `#ffb86c`, A `#50fa7b`, D and U `#ff5555`) with a `●`; a folder takes the strongest mark below it. The root folder's name is a row too: it highlights on hover and can be selected with ↑ from the first row or ← from a top-level row.
   - **Ignored files**: the files and folders that git ignores, and everything under an ignored folder, are hidden, faded to 45 % opacity, or shown like the others. Fade is the default. The choice is the shared value `tui-sidebar.ignored` (`hide`, `fade` or `show`), set by the key i, which cycles it, by the three buttons above the editor picker, and by three entries of the command palette ("Sidebar: Hide git-ignored files" and the like), which `mod.json` declares as the mod commands `tui-sidebar.ignored-hide`, `-fade` and `-show` and which reach the sidebar only while it is shown. The ignored paths come from the status call of the git marks, with `--ignored=matching`, which names an ignored folder once without its contents.
@@ -77,6 +78,7 @@ Left to right:
   Rounded panes set `corners` on the pane frame with `outside: "chrome"`, give `main` the background `chrome`, and clear the corners of `sheet`, because Herdr ignores corners inside a rounded container.
   The pane header is the shipped `sheet-pane` in both looks, 0 px high unless an option gives it a height, because a patch cannot remove a header.
   `space_marks`, `helpers` and `sidebar_button` have no patch: `tui-spaces`, `tui-agents-list`, `sheet-side` and `sheet-tabs` read them from `layoutOptions()`, under the keys that the official layout uses.
+  `quiet_spaces` and `sidebar_keys` have no patch either: `tui-picker` and `tui-tabs` read them from `layoutOptions()`.
   Each mod reads `layoutOptions()` and routes its sizes in px through one function `scaled`, its row heights through `spaced`, its padding above and below through `padded`, and its line height through `lineHeight`, the last three of which apply the density.
   `tui-tabs` multiplies the width of the left column by the same factor where it reads it from `layout()`, because `layout()` leaves out the options.
   The right sidebar has no patch, because a patched size cannot be dragged.
@@ -96,9 +98,9 @@ Left to right:
                    status (hidden): workspace-status
   ```
 - **Theme** `themes/herdr-tui.json`.
-- **Keys** `keys.json`: the section `layout:herdr-tui` with `cmd-e: layout.toggle:panel`, `cmd-p: mod.open:tui-picker`, `cmd-shift-e: tui-tabs.sidebar-focus`, `cmd-shift-x: tui-agents-list.close-task`, `cmd-alt-=` and `cmd-alt-+: tui-agents-list.grow-task`, and `cmd-alt--: tui-agents-list.shrink-task`.
+- **Keys** `keys.json`: the section `layout:herdr-tui` with `cmd-e: tui-tabs.cmd-e`, `cmd-p: mod.open:tui-picker`, `cmd-shift-e: tui-tabs.cmd-shift-e`, `cmd-shift-x: tui-agents-list.close-task`, `cmd-alt-=` and `cmd-alt-+: tui-agents-list.grow-task`, and `cmd-alt--: tui-agents-list.shrink-task`.
 - **Mods**:
-  - `tui-tabs`, from the shipped `tabs`. The cells and colors are those of Herdr 0.9.5 `src/client/shell/tabs.rs`. It calls `tab.select`, `tab.rename`, `tab.move`, `tab.prev` and `tab.next`, and `layout.toggle {id: "panel"}`. It keeps the shipped per-space panel memory. It takes `sidebar-focus` from `nextCommand()` for cmd-shift-e: the sidebar's mod runs only while shown, so the tab bar shows the files view if needed and sets `tui-sidebar.toggle-focus`.
+  - `tui-tabs`, from the shipped `tabs`. The cells and colors are those of Herdr 0.9.5 `src/client/shell/tabs.rs`. It calls `tab.select`, `tab.rename`, `tab.move`, `tab.prev` and `tab.next`, and `layout.toggle {id: "panel"}`. It keeps the shipped per-space panel memory. It takes `cmd-e` and `cmd-shift-e` from `nextCommand()`, and `sidebar-focus` as cmd-shift-e for an older `keys.json`. With `sidebar_keys` at `swapped` the two trade places. Showing or hiding is `layout.toggle {id: "panel"}`. Focusing goes through the tab bar because the sidebar's mod runs only while shown: the tab bar shows the files view if needed and sets `tui-sidebar.toggle-focus`.
   - `tui-spaces`, from `spaces`.
     "Space marks" chooses `▸` and `·`, a color dot, or a colored square with the first letter or the leading emoji.
     The dot takes the color of the space in the shared value `space.colors`, and the square takes the strong color of the official spaces list for that color.
@@ -146,6 +148,7 @@ Left to right:
 - `herdr-app check` passes for each of the seven mods, and `layout.switch {name: "herdr-tui"}` shows the tab bar as flat cells numbered `1`, `2`, … with the focused one purple.
 - Dragging a tab shows the accent bar between tabs, and letting go moves the tab there.
 - cmd-e opens the sidebar with the "Sidebar" frame title. cmd-shift-e focuses it (the frame turns purple), and a second press returns to the pane.
+- With "Sidebar keys" at "cmd-e focuses", cmd-e focuses the sidebar and cmd-shift-e shows or hides it.
 - ↑ from the first tree row selects the root name. f on it opens the folder in Finder, and a right-click on it lists the installed apps, each with its key.
 - Typing in Search lists matches grouped by file, and a click opens that line in the chosen editor.
 - The git icon shows Changes in the same frame, and the folder icon goes back to the tree.
