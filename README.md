@@ -43,6 +43,11 @@ From Herdr 0.1.19 on, the herdr-tui card at the top of Settings → Look has the
 "With the look" takes what the chosen look does.
 The theme stays the one you pick in the theme menu, because a layout option cannot change it.
 
+To order the idle agents, right-click an agent and give it an attention level from 1 to 9.
+In the Priority sort, the Idle section lists the agents of level 1 first and the agents without a level last, each level under a thin divider with its number.
+A click on a divider folds its level.
+Drag an idle agent onto another idle agent to put it there, in that agent's level, or onto a divider to put it at the top of that level.
+
 The right sidebar keeps the width you drag it to.
 
 The files that git ignores are faded in the file tree at first.

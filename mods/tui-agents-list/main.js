@@ -460,6 +460,56 @@ function helperChoices() {
   } catch { return {}; }
 }
 
+// The attention level of each agent, 1 first to 9, by address, and the order its agents were dragged into.
+// In the Priority sort, the Idle section lists its agents by level, then in that order, then by the time
+// their state last changed. Shared values, so that every copy of this mod re-renders when they change.
+const LEVELS = 9;
+// The band of the agents without a level, after the numbered ones.
+const UNLEVELED = LEVELS + 1;
+function levels() {
+  const value = shared("tui-agents.attention");
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+const levelOf = (address) => {
+  const n = levels()[address];
+  return Number.isInteger(n) && n >= 1 && n <= LEVELS ? n : 0;
+};
+const bandOf = (address) => levelOf(address) || UNLEVELED;
+function setLevel(address, n) {
+  const value = { ...levels() };
+  if (n) value[address] = n;
+  else delete value[address];
+  setShared("tui-agents.attention", value);
+}
+const listOf = (key) => {
+  const value = shared(key);
+  return Array.isArray(value) ? value : [];
+};
+// Keeps the new order of the idle agents in the places they held in the stored order, so that an
+// agent that is working now keeps its place among them for when it is idle again.
+function reorder(idle) {
+  const shown = new Set(idle);
+  const out = [];
+  let i = 0;
+  for (const address of listOf("tui-agents.attention-order")) {
+    if (!shown.has(address)) out.push(address);
+    else if (i < idle.length) out.push(idle[i++]);
+  }
+  setShared("tui-agents.attention-order", [...out, ...idle.slice(i)]);
+}
+
+// Forgets the level and the place of each terminal of this computer that is gone, because a
+// new terminal may get its address. Terminals on other machines are kept while those are away.
+function forgetGone(all) {
+  const here = new Set(all.map((t) => t.address).filter((x) => !machineOf(x)));
+  if (!here.size) return;
+  const gone = (x) => !machineOf(x) && !here.has(x);
+  const value = levels();
+  if (Object.keys(value).some(gone)) setShared("tui-agents.attention", Object.fromEntries(Object.entries(value).filter(([x]) => !gone(x))));
+  const order = listOf("tui-agents.attention-order");
+  if (order.some(gone)) setShared("tui-agents.attention-order", order.filter((x) => !gone(x)));
+}
+
 export default class Agents extends View {
   // An agent's subagents, shells, monitors and workflows are folded by the person's own choice,
   // else by the option "Helpers".
@@ -474,7 +524,7 @@ export default class Agents extends View {
   }
 
   init(_props, cx) {
-    if (props()?.sortMenu) return;
+    if (props()?.sortMenu || props()?.attention) return;
     if (props()?.task) return this.watchTask(cx);
     this.folded = new Set();
     // A resize asked for before this copy started is not done again.
@@ -551,6 +601,38 @@ export default class Agents extends View {
     this.pendingPins = pending;
     if (pending.length) localStorage.setItem("pins", JSON.stringify(pending));
     else localStorage.removeItem("pins");
+  }
+
+  // The popup of a right-click on an agent: its attention level, 1 to 9, or none, shown as "–".
+  attentionMenu(t) {
+    const address = props().attention;
+    const on = levelOf(address);
+    const chip = (n) => div()
+      .id(`level-${n}`)
+      .size(scaled(20))
+      .flex_none()
+      .flex()
+      .items_center()
+      .justify_center()
+      .rounded(4)
+      .text_color(n === on ? t.foreground : t.muted)
+      .when(n === on, (el) => el.bg(t.selected))
+      .hover((el) => el.bg(t.hover).text_color(t.foreground))
+      .on_click(() => {
+        setLevel(address, n);
+        closeOverlay(props().overlay);
+      })
+      .child(n ? String(n) : "–");
+    return v_flex()
+      .w_full()
+      .p(5)
+      .gap(padded(4))
+      .bg(t.popover)
+      .text_size(scaled(12))
+      .line_height(lineHeight())
+      .child(div().px(3).text_size(scaled(11)).text_color(t.dim).child("Attention, 1 first"))
+      .child(h_flex().gap(2).children([...Array.from({ length: LEVELS }, (_, i) => i + 1), 0].map(chip)))
+      .child(div().px(3).text_size(scaled(10.5)).text_color(t.dim).child("Orders Idle. Drag idle rows to place them."));
   }
 
   // A quiet terminal's state: done from the end of a turn until it is shown, else its session's.
@@ -1024,6 +1106,7 @@ export default class Agents extends View {
   render(cx) {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
+    if (props()?.attention) return this.attentionMenu(t);
     if (props()?.task) return this.taskWindow(t);
     const ask = shared("tui-agents.resize");
     if (ask && ask.n !== this.resized) {
@@ -1037,6 +1120,7 @@ export default class Agents extends View {
     this.wakeOnChange(list);
     const all = terminals();
     this.migratePins(all);
+    forgetGone(all);
     const byParent = new Map();
     for (const k of all) if (k.state === "live") { const l = byParent.get(k.parent); if (l) l.push(k); else byParent.set(k.parent, [k]); }
     const shown = focused()?.agent;
@@ -1047,9 +1131,53 @@ export default class Agents extends View {
     const trees = new Map(list.map((a) => [a.address, this.tree(byParent, a.address)]));
     const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...trees.get(a.address).map((s) => RANK[kidStatus(s.t, this.listed)] ?? 0))]));
     const rankOf = (a) => urgency.get(a.address);
-    if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
+    // Idle agents go by their attention level, then by the order they were dragged into.
+    const order = listOf("tui-agents.attention-order");
+    const placeOf = (a) => {
+      const n = order.indexOf(a.address);
+      return n < 0 ? order.length : n;
+    };
+    const byAttention = (x, y) => rankOf(x) <= RANK.idle && (bandOf(x.address) - bandOf(y.address) || placeOf(x) - placeOf(y));
+    if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || byAttention(x, y) || this.since(y) - this.since(x) || y.seq - x.seq);
     const pinned = list.filter((a) => a.pinned);
     const rest = list.filter((a) => !a.pinned);
+    // The rows that drag: the idle agents of the Priority sort, outside the pinned ones.
+    const movable = (a) => byPriority && !collapsed && !a.pinned && (rankOf(a) || RANK.idle) === RANK.idle;
+    const idleOrder = rest.filter(movable).map((a) => a.address);
+    // Ends a drag on an idle agent, given by its address, or on a level's divider, given by its band. The dragged agent
+    // goes before or after that agent, or to the top of that level, and takes its level.
+    const place = (target) => {
+      const from = this.drag?.from;
+      this.drag = null;
+      if (!from || from === target || !idleOrder.includes(from)) return;
+      const moved = idleOrder.filter((x) => x !== from);
+      let at;
+      let band;
+      if (typeof target === "number") {
+        band = target;
+        at = moved.findIndex((x) => bandOf(x) >= band);
+        if (at < 0) at = moved.length;
+      } else {
+        band = bandOf(target);
+        at = moved.indexOf(target) + (idleOrder.indexOf(from) < idleOrder.indexOf(target) ? 1 : 0);
+      }
+      moved.splice(at, 0, from);
+      if (band !== bandOf(from)) setLevel(from, band === UNLEVELED ? 0 : band);
+      reorder(moved);
+    };
+    // Follows the pointer during a drag. `over` is the address or the divider id under it.
+    const dragOver = (over) => (e, cx) => {
+      if (!this.drag) return;
+      if (e.pressed_button !== "left") this.drag = null;
+      else if (this.drag.over !== over) this.drag.over = over;
+      else return;
+      cx.notify();
+    };
+    const dropOn = (target, over) => (_e, cx) => {
+      if (this.drag && this.drag.over === over && this.drag.from !== target) place(target);
+      else this.drag = null;
+      cx.notify();
+    };
     list = [...pinned, ...rest];
     setAgentOrder(list.map((a) => a.address));
 
@@ -1166,7 +1294,12 @@ export default class Agents extends View {
       const text = two
         ? v_flex().flex_1().min_w(0).child(nameEl).child(h_flex().min_w(0).gap(6).overflow_hidden().children(factEls))
         : h_flex().flex_1().min_w(0).flex_wrap().items_baseline().gap_x(6).child(nameEl).children(factEls);
+      // As a dragged space: the held row is painted while it moves, and a line marks where it lands.
+      const drag = this.drag;
+      const from = drag ? idleOrder.indexOf(drag.from) : -1;
+      const here = idleOrder.indexOf(a.address);
       return h_flex()
+        .relative()
         .id(`ag-${a.address}`)
         .px(8)
         .py(padded(4))
@@ -1177,6 +1310,19 @@ export default class Agents extends View {
         .when(a.focused, (el) => el.bg(t.selected))
         .cursor_pointer()
         .hover((s) => s.bg(t.hover))
+        .when(drag?.from === a.address && drag.over !== null && drag.over !== a.address, (el) => el.bg("#6272a4"))
+        .when(from >= 0 && here >= 0 && drag.over === a.address && from !== here, (el) => el.child(
+          div().absolute().left(0).right(0).h(2).bg(t.accent)
+            .when(from < here, (line) => line.bottom(0))
+            .when(from > here, (line) => line.top(0)),
+        ))
+        .when(movable(a), (el) => el.on_mouse_down("left", () => { this.drag = { from: a.address, over: a.address }; }))
+        .on_mouse_move(dragOver(movable(a) ? a.address : null))
+        .on_mouse_up("left", dropOn(a.address, a.address))
+        .on_mouse_down("right", (_e, cx) => {
+          cx.stop_propagation();
+          openOverlay({ mod: "tui-agents-list", kind: "popup", width: scaled(236), height: scaled(110), props: { attention: a.address } });
+        })
         .on_hover((on, cx) => {
           if (on) this.hovered = a.address;
           else if (this.hovered === a.address) this.hovered = null;
@@ -1232,9 +1378,53 @@ export default class Agents extends View {
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(scaled(11)).flex_none().text_color(t.dim)));
     };
+    // A level's divider in Idle: its number and a rule, then, folded, how many. It folds the level,
+    // and an agent dropped on it goes to the top of the level.
+    const foldedLevels = new Set(listOf("tui-agents.attention-folded"));
+    const divider = (band, members) => {
+      const id = `lv-${band}`;
+      const open = !foldedLevels.has(band);
+      return h_flex()
+        .relative()
+        .id(id)
+        .px(8)
+        .h(spaced(18))
+        .flex_none()
+        .gap(6)
+        .items_center()
+        .text_size(scaled(10.5))
+        .text_color(t.dim)
+        .cursor_pointer()
+        .hover((s) => s.text_color(t.foreground))
+        .tooltip(band === UNLEVELED ? "No attention level: right-click an agent to set one" : `Attention ${band}`)
+        .on_click((_e, cx) => {
+          const next = open ? [...foldedLevels, band] : [...foldedLevels].filter((n) => n !== band);
+          setShared("tui-agents.attention-folded", next);
+          cx.notify();
+        })
+        .on_mouse_move(dragOver(id))
+        .on_mouse_up("left", dropOn(band, id))
+        .when(this.drag?.over === id, (el) => el.child(div().absolute().left(0).right(0).bottom(0).h(2).bg(t.accent)))
+        .child(div().flex_none().child(band === UNLEVELED ? "–" : String(band)))
+        .child(div().flex_1().h(1).bg(t.border))
+        .when(!open, (el) => el
+          .child(div().flex_none().child(String(members.length)))
+          .child(svg("mods/workspace-chrome/chevron-right.svg").size(scaled(10)).flex_none()));
+    };
+    // Idle by level, once any idle agent has one, and as before otherwise.
+    const idleRows = (members) => {
+      if (!members.some((a) => levelOf(a.address))) return members.flatMap(withKids);
+      const bands = [];
+      for (const a of members) {
+        const band = bandOf(a.address);
+        if (bands.at(-1)?.band === band) bands.at(-1).members.push(a);
+        else bands.push({ band, members: [a] });
+      }
+      return bands.flatMap((b) => [divider(b.band, b.members), ...(foldedLevels.has(b.band) ? [] : b.members.flatMap(withKids))]);
+    };
     const rows = collapsed
       ? list.flatMap(withKids)
-      : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
+      : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : byPriority && g.id === `sec-${RANK.idle}` ? idleRows(g.members) : g.members.flatMap(withKids))]);
 
     return v_flex()
       .size_full()
@@ -1273,7 +1463,9 @@ export default class Agents extends View {
       .when(list.length === 0 && !collapsed, (el) =>
         el.child(div().px(12).text_size(scaled(12)).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
-      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").children(rows))
+      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always")
+        .on_mouse_up("left", (_e, cx) => { if (this.drag) { this.drag = null; cx.notify(); } })
+        .children(rows))
       .when(collapsed, (el) =>
         el.child(
           h_flex()
