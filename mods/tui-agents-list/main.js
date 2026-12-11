@@ -603,7 +603,8 @@ export default class Agents extends View {
     else localStorage.removeItem("pins");
   }
 
-  // The popup of a right-click on an agent: its attention level, 1 to 9, or none, shown as "–".
+  // The popup of a right-click on an agent: its attention level, 1 to 9, or none, shown as "–",
+  // and below it "Close tab", which closes the agent's tab.
   attentionMenu(t) {
     const address = props().attention;
     const on = levelOf(address);
@@ -632,7 +633,24 @@ export default class Agents extends View {
       .line_height(lineHeight())
       .child(div().px(3).text_size(scaled(11)).text_color(t.dim).child("Attention, 1 first"))
       .child(h_flex().gap(2).children([...Array.from({ length: LEVELS }, (_, i) => i + 1), 0].map(chip)))
-      .child(div().px(3).text_size(scaled(10.5)).text_color(t.dim).child("Orders Idle. Drag idle rows to place them."));
+      .child(div().px(3).text_size(scaled(10.5)).text_color(t.dim).child("Orders Idle. Drag idle rows to place them."))
+      .when(Boolean(props().tab), (el) => el
+        .child(div().mx(3).h(1).bg(t.border))
+        .child(h_flex()
+          .id("close-tab")
+          .h(spaced(28))
+          .px(3)
+          .gap(9)
+          .rounded(4)
+          .items_center()
+          .text_color(t.foreground)
+          .hover((row) => row.bg(t.hover))
+          .on_click(() => {
+            closeOverlay(props().overlay);
+            run("tab.close", { id: props().tab });
+          })
+          .child(svg("mods/workspace-chrome/x.svg").size(scaled(14)).flex_none().text_color(t.muted))
+          .child("Close tab")));
   }
 
   // A quiet terminal's state: done from the end of a turn until it is shown, else its session's.
@@ -1321,7 +1339,7 @@ export default class Agents extends View {
         .on_mouse_up("left", dropOn(a.address, a.address))
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();
-          openOverlay({ mod: "tui-agents-list", kind: "popup", width: scaled(236), height: scaled(110), props: { attention: a.address } });
+          openOverlay({ mod: "tui-agents-list", kind: "popup", width: scaled(236), height: a.tab ? scaled(110) + spaced(28) + padded(4) * 2 + 1 : scaled(110), props: { attention: a.address, tab: a.tab } });
         })
         .on_hover((on, cx) => {
           if (on) this.hovered = a.address;

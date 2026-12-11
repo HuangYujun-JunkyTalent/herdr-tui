@@ -47,6 +47,7 @@ To order the idle agents, right-click an agent and give it an attention level fr
 In the Priority sort, the Idle section lists the agents of level 1 first and the agents without a level last, each level under a thin divider with its number.
 A click on a divider folds its level.
 Drag an idle agent onto another idle agent to put it there, in that agent's level, or onto a divider to put it at the top of that level.
+The same right-click menu closes the agent's tab.
 
 The right sidebar keeps the width you drag it to.
 
