@@ -71,6 +71,8 @@ const kidStatus = (k, listed) => {
 // (S lines, whole) and its result or failure (E lines, cut to the agent's id: a result is long).
 // A terminal switched to another session with the arrow keys shows the job it names in
 // parkedJobId, which a live background process of Claude Code holds as its jobId.
+// The first sessionId of a session file is the session it runs. The ones after it, in formerNames, are
+// sessions that the process ran before.
 // The transcript's copies of the system prompt name the same words, and are left out.
 // A queued notice also comes with two copies that Claude Code renders for the model, and the sed drops them,
 // because they are as long as the rest of the line.
@@ -84,7 +86,7 @@ if [ -n "$job" ]; then
     grep -q "\\"jobId\\":\\"$job\\"" "$f" 2>/dev/null && kill -0 "$(basename "$f" .json)" 2>/dev/null && { s=$(cat "$f"); break; }
   done
 fi
-id=$(printf '%s' "$s" | sed -n 's/.*"sessionId":"\\([^"]*\\)".*/\\1/p')
+id=$(printf '%s' "$s" | grep -o '"sessionId":"[^"]*"' | sed -n '1s/"sessionId":"\\(.*\\)"/\\1/p')
 [ -n "$id" ] || { echo "?"; exit 0; }
 for t in "$HOME"/.claude/projects/*/"$id".jsonl; do [ -f "$t" ] && break; done
 [ -f "$t" ] || exit 0
