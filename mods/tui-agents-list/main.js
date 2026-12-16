@@ -488,16 +488,17 @@ const listOf = (key) => {
   return Array.isArray(value) ? value : [];
 };
 // Keeps the new order of the idle agents in the places they held in the stored order, so that an
-// agent that is working now keeps its place among them for when it is idle again.
-function reorder(idle) {
+// agent that is working now keeps its place among them for when it is idle again. The pinned agents
+// keep theirs in "tui-agents.pinned-order" the same way, for an agent whose machine is away.
+function reorder(idle, key = "tui-agents.attention-order") {
   const shown = new Set(idle);
   const out = [];
   let i = 0;
-  for (const address of listOf("tui-agents.attention-order")) {
+  for (const address of listOf(key)) {
     if (!shown.has(address)) out.push(address);
     else if (i < idle.length) out.push(idle[i++]);
   }
-  setShared("tui-agents.attention-order", [...out, ...idle.slice(i)]);
+  setShared(key, [...out, ...idle.slice(i)]);
 }
 
 // Forgets the level and the place of each terminal of this computer that is gone, because a
@@ -510,6 +511,10 @@ function forgetGone(all) {
   if (Object.keys(value).some(gone)) setShared("tui-agents.attention", Object.fromEntries(Object.entries(value).filter(([x]) => !gone(x))));
   const order = listOf("tui-agents.attention-order");
   if (order.some(gone)) setShared("tui-agents.attention-order", order.filter((x) => !gone(x)));
+  // A pinned place goes with its terminal, and with its pin, so that a new pin comes last.
+  const unpinned = new Set(all.filter((t) => !t.labels?.["herdr.pinned"]).map((t) => t.address));
+  const pinOrder = listOf("tui-agents.pinned-order");
+  if (pinOrder.some((x) => gone(x) || unpinned.has(x))) setShared("tui-agents.pinned-order", pinOrder.filter((x) => !gone(x) && !unpinned.has(x)));
 }
 
 export default class Agents extends View {
@@ -1159,17 +1164,36 @@ export default class Agents extends View {
     };
     const byAttention = (x, y) => rankOf(x) <= RANK.idle && (bandOf(x.address) - bandOf(y.address) || placeOf(x) - placeOf(y));
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || byAttention(x, y) || this.since(y) - this.since(x) || y.seq - x.seq);
-    const pinned = list.filter((a) => a.pinned);
+    // Pinned agents go in the order they were dragged into, and a pin without a place comes last.
+    const pinOrder = listOf("tui-agents.pinned-order");
+    const pinPlace = (a) => {
+      const n = pinOrder.indexOf(a.address);
+      return n < 0 ? pinOrder.length : n;
+    };
+    const pinned = list.filter((a) => a.pinned).sort((x, y) => pinPlace(x) - pinPlace(y));
     const rest = list.filter((a) => !a.pinned);
-    // The rows that drag: the idle agents of the Priority sort, outside the pinned ones.
+    // The rows that drag: the idle agents of the Priority sort, outside the pinned ones, and the
+    // pinned ones in either sort, each only among its own kind.
     const movable = (a) => byPriority && !collapsed && !a.pinned && (rankOf(a) || RANK.idle) === RANK.idle;
+    const draggable = (a) => movable(a) || (!collapsed && a.pinned);
     const idleOrder = rest.filter(movable).map((a) => a.address);
+    const pinnedOrder = pinned.map((a) => a.address);
+    const laneOf = (a) => (a.pinned ? pinnedOrder : idleOrder);
     // Ends a drag on an idle agent, given by its address, or on a level's divider, given by its band. The dragged agent
-    // goes before or after that agent, or to the top of that level, and takes its level.
+    // goes before or after that agent, or to the top of that level, and takes its level. A pinned agent goes
+    // before or after the pinned agent it is dropped on.
     const place = (target) => {
       const from = this.drag?.from;
       this.drag = null;
-      if (!from || from === target || !idleOrder.includes(from)) return;
+      if (!from || from === target) return;
+      if (pinnedOrder.includes(from)) {
+        if (!pinnedOrder.includes(target)) return;
+        const moved = pinnedOrder.filter((x) => x !== from);
+        moved.splice(moved.indexOf(target) + (pinnedOrder.indexOf(from) < pinnedOrder.indexOf(target) ? 1 : 0), 0, from);
+        reorder(moved, "tui-agents.pinned-order");
+        return;
+      }
+      if (!idleOrder.includes(from)) return;
       const moved = idleOrder.filter((x) => x !== from);
       let at;
       let band;
@@ -1316,8 +1340,9 @@ export default class Agents extends View {
         : h_flex().flex_1().min_w(0).flex_wrap().items_baseline().gap_x(6).child(nameEl).children(factEls);
       // As a dragged space: the held row is painted while it moves, and a line marks where it lands.
       const drag = this.drag;
-      const from = drag ? idleOrder.indexOf(drag.from) : -1;
-      const here = idleOrder.indexOf(a.address);
+      const lane = laneOf(a);
+      const from = drag ? lane.indexOf(drag.from) : -1;
+      const here = lane.indexOf(a.address);
       return h_flex()
         .relative()
         .id(`ag-${a.address}`)
@@ -1336,8 +1361,8 @@ export default class Agents extends View {
             .when(from < here, (line) => line.bottom(0))
             .when(from > here, (line) => line.top(0)),
         ))
-        .when(movable(a), (el) => el.on_mouse_down("left", () => { this.drag = { from: a.address, over: a.address }; }))
-        .on_mouse_move(dragOver(movable(a) ? a.address : null))
+        .when(draggable(a), (el) => el.on_mouse_down("left", () => { this.drag = { from: a.address, over: a.address }; }))
+        .on_mouse_move(dragOver(draggable(a) ? a.address : null))
         .on_mouse_up("left", dropOn(a.address, a.address))
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();
@@ -1424,7 +1449,7 @@ export default class Agents extends View {
         })
         .on_mouse_move(dragOver(id))
         .on_mouse_up("left", dropOn(band, id))
-        .when(this.drag?.over === id, (el) => el.child(div().absolute().left(0).right(0).bottom(0).h(2).bg(t.accent)))
+        .when(this.drag?.over === id && idleOrder.includes(this.drag.from), (el) => el.child(div().absolute().left(0).right(0).bottom(0).h(2).bg(t.accent)))
         .child(div().flex_none().child(band === UNLEVELED ? "–" : String(band)))
         .child(div().flex_1().h(1).bg(t.border))
         .when(!open, (el) => el
