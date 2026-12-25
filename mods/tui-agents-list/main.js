@@ -1,10 +1,37 @@
 // Modified from the mod `agents` 0.1.12 shipped with the Herdr app, under the Apache License 2.0.
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 // A viewed done agent stays in Done until left.
+// Session-specific logic lives in ./claude.js and ./agy.js; shared helpers live in ./common.js.
 
-import { View, div, image, svg } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, terminals, panes, machines, focused, spaces, run, exec, notify, nextCommand, theme, settings, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, layoutOptions } from "herdr";
+import {
+  GLYPH,
+  MAX_TASKS,
+  MONITOR_VIEW_SCRIPT,
+  STOP_SCRIPT,
+  TASK_STATUS,
+  VIEW_SCRIPT,
+  answerOf,
+  duration,
+  foldKey,
+  icon,
+  isTaskListed,
+  lead,
+  machineOf,
+  monitorTip,
+  taskKey,
+  terminalInfo,
+  title,
+} from "./common.js";
+import { claudeProvider } from "./claude.js";
+import { agyProvider } from "./agy.js";
+
+const PROVIDERS = [claudeProvider, agyProvider];
+const providerForApp = (app) => PROVIDERS.find((p) => p.app === app) ?? null;
+const providerForProcess = (name) => PROVIDERS.find((p) => p.processNames.includes(name)) ?? null;
+const providerForId = (id) => PROVIDERS.find((p) => p.id === id) ?? null;
 
 // "Panel text" sets the size of the text in px, and the sizes of the mod in px grow with it from 13.
 const panelTextScale = () => Number(layoutOptions().ui_text ?? 13) / 13 || 1;
@@ -39,19 +66,6 @@ function toggleSidebar() {
   run("layout.resize", { id: "sidebar", px: wasNarrow ? (shared("sidebar.width") ?? 268) : window()?.platform === "macos" ? 76 : 44 });
 }
 
-const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
-
-function lead(tab, all = panes()) {
-  const mine = all.filter(p => p.tab === tab.id && p.terminal);
-  return mine.find(p => p.program?.agent) ?? mine.find(p => p.focused) ?? mine[0];
-}
-
-function title(tab, l) {
-  const prog = l?.program?.name;
-  const live = clean(l?.title);
-  const telling = live && live !== prog && !/^[~/]|^[A-Za-z]:\\/.test(live) && !live.includes("@") && live.toLowerCase() !== l?.program?.key;
-  return (tab.name === prog || !tab.named) && telling ? live : tab.name;
-}
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
 // blocked. It's never done: it reports to its parent, and the parent's done is the news.
@@ -59,220 +73,6 @@ const kidStatus = (k, listed) => {
   const s = listed.get(k.address) ?? k.status;
   return s === "error" ? "blocked" : s === "done" ? "idle" : s;
 };
-
-// Claude Code runs its subagents and background shells inside its own process, so
-// herdr-core never sees them; its files do. The pid in the terminal names the session
-// (~/.claude/sessions/<pid>.json), the session's folder holds a meta.json per subagent,
-// and its transcript records each background shell, monitor and workflow and the notice of its end,
-// or the result of the TaskStop that stopped it, which gets no notice. A monitor's call and its
-// result (`taskId`) are separate lines, and its events are notices without a status. Its result
-// names no output file, so the script prints the folder that Claude Code uses by default (the O line).
-// A workflow's agents sit in a folder of its run, whose journal records each one's start
-// (S lines, whole) and its result or failure (E lines, cut to the agent's id: a result is long).
-// A terminal switched to another session with the arrow keys shows the job it names in
-// parkedJobId, which a live background process of Claude Code holds as its jobId.
-// The first sessionId of a session file is the session it runs. The ones after it, in formerNames, are
-// sessions that the process ran before.
-// The transcript's copies of the system prompt name the same words, and are left out.
-// A queued notice also comes with two copies that Claude Code renders for the model, and the sed drops them,
-// because they are as long as the rest of the line.
-// A session file without its session, as in the middle of a rewrite, prints "?". The lines go
-// out with printf, because the echo of macOS's sh turns a JSON \n into a line break.
-const CC_SCRIPT = `
-s=$(cat "$HOME/.claude/sessions/$1.json" 2>/dev/null) || exit 0
-job=$(printf '%s' "$s" | sed -n 's/.*"parkedJobId":"\\([^"]*\\)".*/\\1/p')
-if [ -n "$job" ]; then
-  for f in "$HOME"/.claude/sessions/*.json; do
-    grep -q "\\"jobId\\":\\"$job\\"" "$f" 2>/dev/null && kill -0 "$(basename "$f" .json)" 2>/dev/null && { s=$(cat "$f"); break; }
-  done
-fi
-id=$(printf '%s' "$s" | grep -o '"sessionId":"[^"]*"' | sed -n '1s/"sessionId":"\\(.*\\)"/\\1/p')
-[ -n "$id" ] || { echo "?"; exit 0; }
-for t in "$HOME"/.claude/projects/*/"$id".jsonl; do [ -f "$t" ] && break; done
-[ -f "$t" ] || exit 0
-printf 'P %s\\n' "$s"
-echo "T $t"
-echo "O /tmp/claude-$(id -u)/$(basename "$(dirname "$t")")/$id/tasks"
-for m in "\${t%.jsonl}"/subagents/*.meta.json; do
-  [ -f "$m" ] || continue
-  printf 'M %s %s %s\\n' "$(date -r "\${m%.meta.json}.jsonl" +%s 2>/dev/null || echo 0)" "$(basename "$m" .meta.json)" "$(tr -d '\\n' < "$m")"
-done
-for j in "\${t%.jsonl}"/subagents/workflows/*/journal.jsonl; do
-  [ -f "$j" ] || continue
-  r=$(basename "$(dirname "$j")")
-  grep '^{"type":"started"' "$j" | sed "s/^/S $r /"
-  sed -nE 's/^\\{"type":"(result|failed)",("key":"[^"]*",)?"agentId":"([^"]*)".*/E '"$r"' \\1 \\3/p' "$j"
-done
-grep -F -e '"run_in_background":true' -e '"backgroundTaskId"' -e '"local_workflow"' -e '<task-notification>' -e 'Successfully stopped task' -e '"name":"Monitor","input"' -e '"toolUseResult":{"taskId"' "$t" | grep '^{"parentUuid"' |
-  grep -v -E '^\\{"parentUuid":[^,]*,"isSidechain":[a-z]*,"attachment":\\{"type":"prompt_snapshot"' |
-  sed -E 's/,"rendered":\\[.*\\],"renderedRole"/,"renderedRole"/'
-exit 0
-`;
-// Claude Code's word for how a task ended, as the list's status words.
-const CC_STATUS = { running: "working", completed: "done", failed: "blocked", killed: "idle", expired: "idle", gone: "idle" };
-// The glyph of each kind of task, ◇ for a subagent.
-const GLYPH = { shell: "$", monitor: "◎", workflow: "◈" };
-// Claude Code's word for the state of a session, as the list's status words ("shell": the
-// turn ended with a background shell still running).
-const SESSION_STATUS = { busy: "working", waiting: "blocked", idle: "idle", shell: "idle" };
-const CC_RECENT = 30 * 60000;
-const CC_MAX = 8;
-
-const tag = (text, name) => text.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1];
-const textOf = (content) => typeof content === "string" ? content : (content ?? []).map((c) => c.text ?? "").join("");
-
-// The session's state and its tasks, running first, then the ones that ended in the last half hour.
-// `on`: the machine of the agent, null for this one. Each machine runs the same script itself.
-// Undefined when the files could not be read this time, such as a session file caught in the
-// middle of a rewrite, so that the caller keeps what it had; null when the terminal has no session.
-async function ccTasks(pid, on = null) {
-  const r = await exec("sh", ["-c", CC_SCRIPT, "sh", String(pid)], { on, timeout: 10000 }).catch(() => null);
-  // A run that failed or was cut off by the timeout exits other than 0.
-  if (!r || r.code !== 0 || r.stdout.startsWith("?")) return undefined;
-  if (!r.stdout) return null;
-  let session = null, transcript = null, tasksDir = null;
-  const metas = [], commands = new Map(), launched = new Map(), notes = new Map(), stops = new Map();
-  // Each monitor's call by tool use, its result by task id, and the tally of its events by task id.
-  const monitorUses = new Map(), monitorResults = new Map(), events = new Map();
-  // Each workflow by task id, and each run's agents by agent id, in the order they started.
-  const flows = new Map(), runs = new Map();
-  const runOf = (id) => runs.get(id) ?? runs.set(id, new Map()).get(id);
-  // A line that does not read, such as one Claude Code is still writing, is skipped.
-  for (const line of r.stdout.split("\n")) try {
-    if (line.startsWith("P ")) session = JSON.parse(line.slice(2));
-    else if (line.startsWith("T ")) transcript = line.slice(2);
-    else if (line.startsWith("O ")) tasksDir = line.slice(2);
-    else if (line.startsWith("M ")) {
-      const [, at, name, ...meta] = line.split(" ");
-      metas.push({ id: name.replace(/^agent-/, ""), at: Number(at) * 1000, ...JSON.parse(meta.join(" ")) });
-    } else if (line.startsWith("S ")) {
-      const [, id, ...rest] = line.split(" ");
-      const s = JSON.parse(rest.join(" "));
-      runOf(id).set(s.agentId, { label: s.label, phase: s.phase, end: null });
-    } else if (line.startsWith("E ")) {
-      const [, id, end, agent] = line.split(" ");
-      const a = runOf(id).get(agent);
-      if (a) a.end = end;
-    } else if (line.startsWith("{")) {
-      const e = JSON.parse(line);
-      const at = Date.parse(e.timestamp);
-      const content = e.message?.content;
-      for (const c of Array.isArray(content) ? content : []) {
-        if (c.type === "tool_use" && c.input?.run_in_background) commands.set(c.id, { command: c.input.command, label: c.input.description, at });
-        if (c.type === "tool_use" && c.name === "Monitor") monitorUses.set(c.id, { command: c.input?.command, label: c.input?.description, at });
-      }
-      const res = e.toolUseResult;
-      if (res?.backgroundTaskId) launched.set(res.backgroundTaskId, { use: content?.[0]?.tool_use_id, output: textOf(content?.[0]?.content).match(/written to: (\S+?\.output)/)?.[1], at });
-      if (res?.taskId && "timeoutMs" in res) monitorResults.set(res.taskId, { use: content?.[0]?.tool_use_id, timeoutMs: res.timeoutMs, persistent: Boolean(res.persistent), at });
-      if (res?.taskType === "local_workflow" && res.taskId) flows.set(res.taskId, { run: res.runId, name: res.workflowName || res.summary, summary: res.summary, at });
-      if (res?.task_id && String(res.message).startsWith("Successfully stopped task")) stops.set(res.task_id, at);
-      // A notice comes as a user message between turns, and as a queued attachment during one,
-      // and one message may hold several.
-      const text = textOf(content) || textOf(e.attachment?.prompt);
-      for (const note of text.match(/<task-notification>[\s\S]*?<\/task-notification>/g) ?? []) {
-        const id = tag(note, "task-id"), event = tag(note, "event"), status = tag(note, "status");
-        // A monitor's output comes as events: each in a notice without a status while the monitor runs,
-        // and the last one beside the status of the notice that ends it. The event that says the monitor expired ends it.
-        if (event != null) {
-          const tally = events.get(id) ?? { count: 0 };
-          if (status == null && event.startsWith("[Monitor expired after ")) tally.expired = { at, summary: event };
-          else tally.count += 1;
-          events.set(id, tally);
-        }
-        if (status != null || event == null) notes.set(id, { status, summary: tag(note, "summary"), output: tag(note, "output-file"), at });
-      }
-    }
-  } catch {}
-  // The session file names the session, so without it the rest is not known to be this session's.
-  if (!session) return undefined;
-  if (!transcript) return null;
-  const dir = transcript.replace(/\.jsonl$/, "");
-  // How a task ended: the word of its notice (completed without one), else killed when TaskStop stopped it or the user
-  // did, else expired when it was a monitor whose time ran out, else completed when its session marked it finished,
-  // else gone when it started before this process (it died with the old one), else running. The transcript holds a
-  // notice once Claude Code has taken it in, so a notice, a stop by the session or an expiry is also its delivery.
-  const endOf = (id, at, { finished = false, stopped = false } = {}) => {
-    const n = notes.get(id), stop = stops.get(id) ?? (stopped ? at : null), expiry = events.get(id)?.expired;
-    const state = n ? n.status ?? "completed" : (stop != null ? "killed" : expiry ? "expired" : finished ? "completed" : at < (session.startedAt ?? 0) ? "gone" : "running");
-    return { state, ended: n?.at ?? stop ?? expiry?.at ?? (finished ? at : null), summary: n?.summary ?? expiry?.summary, delivered: Boolean(n) || stop != null || Boolean(expiry) };
-  };
-  const shells = [...launched].map(([id, l]) => {
-    const c = commands.get(l.use) ?? {};
-    return { kind: "shell", id, label: c.label || c.command || id, command: c.command, output: notes.get(id)?.output ?? l.output, started: c.at ?? l.at, ...endOf(id, l.at) };
-  });
-  // The folder of the output files: the one that the result of the latest background shell names, else the default
-  // folder of the O line, which misses a folder that CLAUDE_CODE_TMPDIR moved.
-  const outputDir = [...launched.values()].map((l) => l.output?.replace(/\/[^/]*$/, "")).filter(Boolean).at(-1) ?? tasksDir;
-  // A monitor, with the count of its events and the time it expires, which is null for a persistent one.
-  const monitors = [...monitorResults].map(([id, w]) => {
-    const c = monitorUses.get(w.use) ?? {};
-    const started = c.at ?? w.at;
-    return {
-      kind: "monitor", id, label: c.label || c.command || id, command: c.command, started,
-      expires: w.persistent ? null : started + w.timeoutMs, events: events.get(id)?.count ?? 0,
-      output: notes.get(id)?.output ?? (outputDir && `${outputDir}/${id}.output`), ...endOf(id, w.at),
-    };
-  });
-  // A subagent the user stopped is marked so, and gets neither "finished" nor a notice. Older
-  // versions of Claude Code mark no subagent "finished", and its notice ends it. A subagent in
-  // the foreground hands its result back as it finishes. Its time is that of its transcript.
-  const subagents = metas.map((m) => {
-    const end = endOf(m.id, m.at, { finished: Boolean(m.finished), stopped: Boolean(m.stoppedByUser) });
-    return { kind: "agent", id: m.id, label: m.description || m.agentType || m.id, type: m.agentType, transcript: `${dir}/subagents/agent-${m.id}.jsonl`, ...end, delivered: end.delivered || m.requestShape !== "background" };
-  });
-  // A workflow, with its agents under it: running first, then the latest to end. An agent with
-  // no end in the journal ended with its workflow, unless the workflow still runs.
-  const workflows = [...flows].map(([id, f]) => {
-    const end = endOf(id, f.at), { state } = end;
-    const agents = [...runOf(f.run)].map(([aid, a]) => ({
-      kind: "agent", id: aid, label: a.label || aid, phase: a.phase, workflow: f.name, on,
-      transcript: `${dir}/subagents/workflows/${f.run}/agent-${aid}.jsonl`,
-      state: { result: "completed", failed: "failed" }[a.end] ?? (state === "completed" ? "killed" : state),
-    }));
-    const done = agents.filter((a) => a.state === "completed").length;
-    return {
-      kind: "workflow", id, label: f.name || id, started: f.at, ...end, summary: end.summary ?? f.summary,
-      count: `${done}/${agents.length}`,
-      agents: [...agents.filter((a) => a.state === "running"), ...agents.filter((a) => a.state !== "running").reverse()],
-    };
-  });
-  const tasks = [...subagents, ...shells, ...monitors, ...workflows]
-    .map((x) => ({ ...x, on }))
-    .sort((x, y) => (y.state === "running") - (x.state === "running") || (y.ended ?? y.started ?? 0) - (x.ended ?? x.started ?? 0));
-  return { status: SESSION_STATUS[session.status] ?? null, tasks };
-}
-
-// A workflow's key in the set of folded rows, beside the agents' addresses.
-const foldKey = (c) => `wf-${c.id}`;
-// A task window's key, in the shared list of task windows and in the resize and close values.
-const taskKey = (id) => `cc-${id}`;
-
-// A monitor's tooltip: its command, its count of events and, while it runs, when it expires.
-const monitorTip = (c) => {
-  const until = c.state !== "running" ? "" : c.expires ? ` · expires ${new Date(c.expires).toLocaleTimeString()}` : " · no timeout";
-  return `monitor: ${c.command ?? c.label} · ${c.events} ${c.events === 1 ? "event" : "events"}${until}`;
-};
-
-// A task leaves the list once its session has the result; a failed one stays until opened.
-const listed = (x, seen, now) =>
-  x.state === "running" ||
-  (x.state !== "gone" && !x.delivered && now - (x.ended ?? 0) < CC_RECENT) ||
-  (x.state === "failed" && !seen.has(x.id) && now - (x.ended ?? 0) < CC_RECENT);
-
-// Kills the processes that write a shell's output file: the shell Claude Code started and its children.
-// The machine finds them with lsof, or, without it, through the output and error links in /proc.
-const STOP_SCRIPT = `if command -v lsof >/dev/null 2>&1; then lsof -F pa -- "$1" 2>/dev/null | awk '/^p/{p=substr($0,2)} /^a[wu]/{print p}'; else for d in /proc/[0-9]*; do for fd in "$d/fd/1" "$d/fd/2"; do [ "$(readlink "$fd" 2>/dev/null)" = "$1" ] && echo "\${d#/proc/}"; done; done; fi | sort -u | xargs kill 2>/dev/null; true`;
-// What a shell's window runs: the output as it grows, and ctrl-c stops the shell itself.
-// The tail runs in the background, where the shell ignores ctrl-c for it, so the trap ends it.
-const VIEW_SCRIPT = `f=$1
-stop() { ${STOP_SCRIPT}; }
-trap 'stop "$f"; kill $t 2>/dev/null; printf "\\nStopped.\\n"; exit 130' INT
-tail -n +1 -f "$1" & t=$!
-wait $t`;
-// What a monitor's window runs: its events as they come, with -F because Claude Code may create the
-// file at the first event. The window has no Stop, because STOP_SCRIPT kills the processes that hold
-// the output file open, and between events no process does. Ctrl-c ends only this terminal.
-const MONITOR_VIEW_SCRIPT = `exec tail -n +1 -F "$1"`;
 
 // Whether a task window closes by itself: when its task ends, and when another tab is chosen.
 const CLOSES = [
@@ -307,7 +107,7 @@ function showTaskWindow(shown) {
   // Each opening has its own number, so the copy it replaces knows it is no longer the window.
   const task = { ...shown, opening: Date.now() };
   const { width, height, terminal } = task;
-  const key = taskKey(task.id);
+  const key = taskKey(task.id, task.provider);
   const overlay = openOverlay(terminal
     ? { kind: "window", key, width, height, layout: { type: "column", children: [
         { type: "block", size: { px: 28 }, content: { mod: "tui-agents-list", props: { task } } },
@@ -323,83 +123,30 @@ function forgetTaskWindow(key) {
   if (open.some((w) => w.key === key)) setShared("tui-agents.task-windows", open.filter((w) => w.key !== key));
 }
 
-// The machine of an address (`vps/t7`), null for this one.
-const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : null);
-
-// The program in the foreground of a terminal ({pid, name, argv, cwd}), on whichever machine it runs:
-// null when the terminal shows none, and undefined when `hc get` gave no answer, so that the caller keeps what it had.
-async function foreground(address) {
-  const r = await exec("hc", ["get", address], { timeout: 10000 }).catch(() => null);
-  if (r?.code !== 0) return undefined;
-  try { return JSON.parse(r.stdout)?.foreground ?? null; } catch { return undefined; }
-}
-
-const ASK_LIMIT = 15000;
-const ASK_AGAIN = 60000;
-const ASK_AGAIN_MAX = 30 * 60000;
-// The answer of `call()`, or undefined when the call is still out 15 s after it started, because
-// the 10 s timeout of exec does not always end its call. `asking` holds the calls of one copy of
-// this mod by what they ask, because the timer of a limit belongs to the copy that set it and stops
-// when that copy closes. While a call of `key` is out, answerOf waits for that call instead of
-// starting another, so that the list starts no new call in each round while one never settles.
-// Once the call is past its limit, answerOf gives undefined at once. A minute after a call started,
-// answerOf starts the next call of its key, and each time the earlier call is still out by then,
-// the wait doubles, up to half an hour. An answer that comes after its limit is kept, and the next
-// time answerOf runs for that key, it gives that answer and starts the next call. When the late call
-// took longer than the limit, answerOf does not wait for the next call either.
-function answerOf(cx, asking, key, call) {
-  const out = asking.get(key);
-  if (out?.late) {
-    asking.delete(key);
-    const next = startCall(cx, asking, key, call, ASK_AGAIN);
-    next.waitedFor = !out.late.slow;
-    return Promise.resolve(out.late.answer);
-  }
-  const current = !out || Date.now() - out.at > out.askAgainAfter
-    ? startCall(cx, asking, key, call, out ? Math.min(2 * out.askAgainAfter, ASK_AGAIN_MAX) : ASK_AGAIN)
-    : out;
-  return current.waitedFor ? Promise.race([current.answer, current.limit]) : Promise.resolve(undefined);
-}
-
-// Starts `call()` as the call of `key` in `asking`, which answerOf waits for until 15 s after its start.
-function startCall(cx, asking, key, call, askAgainAfter) {
-  const out = { answer: call(), at: Date.now(), askAgainAfter, waitedFor: true, late: null };
-  out.limit = new Promise((resolve) => {
-    out.timer = cx.timer.after(ASK_LIMIT, () => { out.waitedFor = false; resolve(undefined); });
-  });
-  const settle = (answer) => {
-    out.timer.cancel();
-    if (asking.get(key) !== out) return;
-    if (out.waitedFor) asking.delete(key);
-    else out.late = { answer, slow: Date.now() - out.at > ASK_LIMIT };
-  };
-  out.answer.then(settle, () => settle(undefined));
-  asking.set(key, out);
-  return out;
-}
-
-// Claude Code clears its status when the person switches to another of its sessions with the
-// arrow keys, and reports none on the way back until its next turn, so agents() drops it.
-// Such a terminal, still running claude, comes back as an agent, in its space's place, with
+// An agent may temporarily stop reporting its status (e.g. Claude Code while switching sessions).
+// Such a terminal, still running a supported agent binary, comes back in its space's place with
 // the state of the session it shows (`statusOf`), idle until that is known.
-// Herdr marks its own agents done when a turn ends unseen; `quietStatus` does the same for these.
+// `quiet`: Map<address, provider>.
 function withQuiet(list, quiet, statusOf = () => null) {
   if (!quiet.size) return list;
   const known = new Set(list.map((a) => a.address));
   const all = spaces();
-  const program = list.find((a) => a.app === "claude-code")?.program;
+  const programByApp = new Map();
+  for (const a of list) if (a.app && a.program && !programByApp.has(a.app)) programByApp.set(a.app, a.program);
   const out = [...list];
   const pins = new Map();
   for (const t of terminals()) if (!pins.has(t.address)) pins.set(t.address, Boolean(t.labels?.["herdr.pinned"]));
   for (const p of panes()) {
-    if (!p.terminal || known.has(p.terminal) || !quiet.has(p.terminal)) continue;
+    if (!p.terminal || known.has(p.terminal)) continue;
+    const provider = quiet.get(p.terminal);
+    if (!provider) continue;
     const space = all.find((s) => s.tabs.some((t) => t.id === p.tab));
     const tab = space?.tabs.find((t) => t.id === p.tab);
     const pinned = pins.get(p.terminal) ?? false;
     const a = {
       address: p.terminal, pane: p.pane, space: space?.id, space_name: space?.name ?? "", tab: p.tab,
-      tab_index: tab?.index ?? 0, tab_name: tab?.name ?? "", status: statusOf(p.terminal) ?? "idle", app: "claude-code",
-      program: p.program?.agent ? p.program : program ?? p.program, title: p.title, seq: 0, pinned, focused: p.focused,
+      tab_index: tab?.index ?? 0, tab_name: tab?.name ?? "", status: statusOf(p.terminal) ?? "idle", app: provider.app,
+      program: p.program?.agent ? p.program : programByApp.get(provider.app) ?? p.program, title: p.title, seq: 0, pinned, focused: p.focused,
     };
     // Before the first agent of a later tab in its space, else after the space's last agent.
     const later = out.findIndex((b) => b.space === a.space && b.tab_index > a.tab_index);
@@ -407,24 +154,6 @@ function withQuiet(list, quiet, statusOf = () => null) {
     out.splice(later >= 0 ? later : last >= 0 ? last + 1 : out.length, 0, a);
   }
   return out;
-}
-
-// A subagent's steps from the tail of its transcript: what it said and the tools it called.
-function agentSteps(text) {
-  const steps = [];
-  for (const line of text.split("\n")) {
-    let e;
-    try { e = JSON.parse(line); } catch { continue; }
-    if (e.type !== "assistant") continue;
-    for (const c of e.message?.content ?? []) {
-      if (c.type === "text" && c.text.trim()) steps.push(`› ${c.text.trim().replace(/\s+/g, " ")}`);
-      if (c.type === "tool_use") {
-        const i = c.input ?? {};
-        steps.push(`⏺ ${c.name}(${String(i.description ?? i.command ?? i.file_path ?? i.pattern ?? i.url ?? i.query ?? "").replace(/\s+/g, " ")})`);
-      }
-    }
-  }
-  return steps;
 }
 
 const SORTS = [
@@ -435,23 +164,9 @@ const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[
 const SECTION = { 4: "blocked", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
 
-function duration(ms) {
-  const m = Math.floor(ms / 60000);
-  if (m < 1) return "<1m";
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
-}
-
 // How an agent row lays out its text: "two" lines, or one line that "wrap"s.
 const ROWS = [{ id: "two", label: "Two lines" }, { id: "wrap", label: "One line, wrapped" }];
-const rowStyle = () => (ROWS.some(r => r.id === shared("tui-agents.rows")) ? shared("tui-agents.rows") : "two");
-
-// The agent's icon from the app's program table: a one-color glyph or a picture.
-function icon(p, size, color) {
-  if (!p?.icon) return null;
-  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
-}
+const rowStyle = () => (ROWS.some((r) => r.id === shared("tui-agents.rows")) ? shared("tui-agents.rows") : "two");
 
 // Agent address -> helpers folded (true) or shown (false), as the person last chose, kept across
 // restarts. Read fresh each time: several copies of this mod share the store.
@@ -530,16 +245,24 @@ export default class Agents extends View {
     localStorage.setItem("helpers.folded", JSON.stringify(choices));
   }
 
+  sessionTitle(a) {
+    return this.sessions?.get(a.address)?.title ?? null;
+  }
+
   init(_props, cx) {
     if (props()?.sortMenu || props()?.attention) return;
     if (props()?.task) return this.watchTask(cx);
     this.folded = new Set();
     // A resize asked for before this copy started is not done again.
     this.resized = shared("tui-agents.resize")?.n;
-    // Each Claude Code agent's session state, subagents, background shells, monitors and workflows, by address.
-    this.cc = new Map();
+    // Each provider-managed agent's session state, title, subagents, shells, monitors and workflows, by address.
+    this.sessions = new Map();
+    // Quiet terminals that stopped reporting status, mapped to their detected provider.
+    this.quiet = new Map();
     // The quiet terminals whose turn ended unseen.
     this.unseen = new Set();
+    // Last serialized tui-agents.titles payload, to avoid redundant shared updates.
+    this.lastTitlesJson = "";
     // The calls of this copy still out (`answerOf`).
     this.asking = new Map();
     cx.spawn(async () => {
@@ -557,7 +280,7 @@ export default class Agents extends View {
         this.dirty = false;
         // An error in one round must not end the loop, or every state shown stays as it was.
         // A call still out after 15 s counts as unread, so every round ends (`answerOf`).
-        if (await this.loadCc(cx).catch(() => false)) cx.notify();
+        if (await this.loadSessions(cx).catch(() => false)) cx.notify();
         // A change seen during the reload is read at once.
         if (this.dirty) continue;
         const change = new Promise((resolve) => { this.wake = resolve; });
@@ -662,7 +385,7 @@ export default class Agents extends View {
 
   // A quiet terminal's state: done from the end of a turn until it is shown, else its session's.
   quietStatus(address) {
-    const status = this.cc.get(address)?.status;
+    const status = this.sessions.get(address)?.status;
     if (status !== "idle") this.unseen.delete(address);
     if (!this.unseen.has(address)) return status;
     // The first render that shows it still says done, so that hold() keeps it in Done until left.
@@ -674,20 +397,20 @@ export default class Agents extends View {
     return this.changed[a.address]?.at ?? 0;
   }
 
-  // Something in Claude Code's files can change without a change in Herdr's live data: an
+  // Something in an agent's session files can change without a change in Herdr's live data: an
   // agent at work starts and ends tasks, a task runs, and a quiet terminal reports nothing.
   watching() {
     if (this.quiet?.size) return true;
-    if (agents().some((a) => a.app === "claude-code" && a.status === "working")) return true;
-    return [...this.cc.values()].some((c) => c.status === "working" || c.tasks.some((x) => x.state === "running"));
+    if (agents().some((a) => providerForApp(a.app) && a.status === "working")) return true;
+    return [...this.sessions.values()].some((c) => c.status === "working" || c.tasks.some((x) => x.state === "running"));
   }
 
-  // Called on render: wakes the loop when the Claude Code agents, their states or the
+  // Called on render: wakes the loop when the managed agents, their states or the
   // terminals that report no status have changed.
   wakeOnChange(list) {
     const reporting = new Set(agents().map((a) => a.address));
     const key = [
-      ...list.filter((a) => a.app === "claude-code").map((a) => `${a.address}:${a.status}`),
+      ...list.filter((a) => providerForApp(a.app)).map((a) => `${a.address}:${a.status}`),
       ...panes().filter((p) => p.terminal && !reporting.has(p.terminal)).map((p) => p.terminal),
     ].join();
     if (key === this.lastKey) return;
@@ -696,42 +419,79 @@ export default class Agents extends View {
     this.wake?.();
   }
 
-  // Reloads the tasks of every Claude Code agent, here and on other machines; true when any changed.
-  // The calls run together, and skip a machine that Herdr cannot reach, so none waits on another.
-  async loadCc(cx) {
+  // Publishes discovered session titles (e.g. agy's status.title) for other mods like tui-picker.
+  publishTitles() {
+    const map = {};
+    for (const [address, session] of this.sessions) {
+      if (session.title) map[address] = session.title;
+    }
+    const json = JSON.stringify(map);
+    if (json === this.lastTitlesJson) return;
+    this.lastTitlesJson = json;
+    setShared("tui-agents.titles", map);
+  }
+
+  // Reloads the session state, title and tasks of every supported agent (Claude Code, Antigravity),
+  // here and on other machines; true when any changed. Calls run concurrently and skip unreachable machines.
+  async loadSessions(cx) {
     let changed = false;
     const unreachable = new Set(machines().filter((m) => m.name && m.layout !== "ready").map((m) => m.name));
     const reachable = (address) => !unreachable.has(machineOf(address));
     const reporting = new Set(agents().map((a) => a.address));
     const open = panes().map((p) => p.terminal).filter(Boolean);
-    // Terminals with a pane that report no status, but still run claude.
+    // Terminals with a pane that report no status, but may still run a supported agent.
     const asked = open.filter((t) => !reporting.has(t) && reachable(t));
-    const answers = new Map(await Promise.all(asked.map(async (t) => [t, await answerOf(cx, this.asking, `hc get ${t}`, () => foreground(t))])));
-    // A quiet terminal that `hc get` did not answer stays quiet, and so does one on a machine that Herdr cannot reach, which is not asked.
-    const staysQuiet = (t) => this.quiet?.has(t) && !reporting.has(t) && answers.get(t) === undefined;
-    const quiet = new Set(open.filter((t) => answers.get(t)?.name === "claude" || staysQuiet(t)));
-    if ([...quiet].join() !== [...(this.quiet ?? [])].join()) changed = true;
+    const answers = new Map(await Promise.all(asked.map(async (t) => [t, await answerOf(cx, this.asking, `hc get ${t}`, () => terminalInfo(t))])));
+    const quiet = new Map();
+    for (const t of open) {
+      const info = answers.get(t);
+      const detected = providerForProcess(info?.foreground?.name);
+      if (detected) quiet.set(t, detected);
+      // A quiet terminal whose `hc get` did not answer (or is on an unreachable machine) stays quiet.
+      else if (this.quiet?.has(t) && !reporting.has(t) && info === undefined) quiet.set(t, this.quiet.get(t));
+    }
+    const quietKey = [...quiet].map(([t, p]) => `${t}:${p.id}`).join();
+    const prevQuietKey = [...(this.quiet ?? [])].map(([t, p]) => `${t}:${p.id}`).join();
+    if (quietKey !== prevQuietKey) changed = true;
     this.quiet = quiet;
     for (const address of this.unseen) if (!quiet.has(address)) this.unseen.delete(address);
-    const mine = withQuiet(agents(), quiet).filter((a) => a.app === "claude-code");
+
+    const mine = withQuiet(agents(), quiet).filter((a) => providerForApp(a.app));
     const live = new Set(mine.map((a) => a.address));
-    for (const addr of this.cc.keys()) if (!live.has(addr)) changed = this.cc.delete(addr);
+    for (const addr of this.sessions.keys()) if (!live.has(addr)) changed = this.sessions.delete(addr) || changed;
+
     await Promise.all(mine.filter((a) => reachable(a.address)).map(async (a) => {
-      const program = answers.has(a.address) ? answers.get(a.address) : await answerOf(cx, this.asking, `hc get ${a.address}`, () => foreground(a.address));
-      // A terminal that `hc get` did not answer, and files that did not read this time, leave the last state in place.
-      if (program === undefined) return;
-      const pid = program?.pid ?? null;
+      const provider = providerForApp(a.app);
+      if (!provider) return;
+      const info = answers.has(a.address)
+        ? answers.get(a.address)
+        : await answerOf(cx, this.asking, `hc get ${a.address}`, () => terminalInfo(a.address));
+      // A terminal that `hc get` did not answer leaves the last state in place.
+      if (info === undefined) return;
+      const pid = info?.foreground?.pid ?? null;
       const on = machineOf(a.address);
-      const read = pid ? await answerOf(cx, this.asking, `tasks ${on ?? ""}:${pid}`, () => ccTasks(pid, on)) : null;
+      const read = pid
+        ? await answerOf(cx, this.asking, `tasks ${provider.id}:${on ?? ""}:${pid}`, () => provider.readSession(pid, on))
+        : null;
       if (read === undefined) return;
-      const { status = null, tasks = [] } = read ?? {};
-      const old = this.cc.get(a.address);
-      if (old && old.status === status && JSON.stringify(old.tasks) === JSON.stringify(tasks)) return;
+      const { status = null, title: readTitle = null, tasks = [] } = read ?? {};
+      const sessionTitle = info?.statusTitle || readTitle || null;
+      const old = this.sessions.get(a.address);
+      if (
+        old &&
+        old.provider === provider.id &&
+        old.status === status &&
+        old.title === sessionTitle &&
+        JSON.stringify(old.tasks) === JSON.stringify(tasks)
+      ) return;
       // A quiet terminal's turn that ends while another terminal is shown is done until shown.
-      if (quiet.has(a.address) && old?.status && old.status !== "idle" && status === "idle" && focused()?.terminal !== a.address) this.unseen.add(a.address);
-      this.cc.set(a.address, { pid, status, tasks });
+      if (quiet.has(a.address) && old?.status && old.status !== "idle" && status === "idle" && focused()?.terminal !== a.address) {
+        this.unseen.add(a.address);
+      }
+      this.sessions.set(a.address, { provider: provider.id, pid, status, title: sessionTitle, tasks });
       changed = true;
     }));
+    this.publishTitles();
     return changed;
   }
 
@@ -740,8 +500,8 @@ export default class Agents extends View {
   watchTask(cx) {
     this.task = null;
     this.lines = [];
-    // The calls of this copy still out (`answerOf`).
     this.asking = new Map();
+    const provider = providerForId(props().task.provider) ?? claudeProvider;
     // A workflow's agent answers its workflow alone, so it takes no message.
     if (props().task.kind === "agent" && !props().task.workflow) {
       this.input = InputState.new({ placeholder: "Message to this subagent, through its session" });
@@ -749,8 +509,7 @@ export default class Agents extends View {
     cx.spawn(async (cx) => {
       const { pid, id, kind, terminal, on } = props().task;
       for (;;) {
-        // A call still out after 15 s leaves the window as it was, as in the list (`answerOf`).
-        const read = await answerOf(cx, this.asking, `tasks ${on ?? ""}:${pid}`, () => ccTasks(pid, on));
+        const read = await answerOf(cx, this.asking, `tasks ${provider.id}:${on ?? ""}:${pid}`, () => provider.readSession(pid, on));
         const task = read?.tasks.flatMap((x) => [x, ...(x.agents ?? [])]).find((x) => x.id === id) ?? this.task;
         // Only an end seen while open closes it: a task opened after it ended stays to be read.
         if (task?.state === "running") this.sawRunning = true;
@@ -760,7 +519,7 @@ export default class Agents extends View {
           ? await answerOf(cx, this.asking, `tail ${on ?? ""}:${task.transcript}`, () => exec("tail", ["-n", "80", task.transcript], { on, timeout: 10000 }).catch(() => null))
           : null;
         this.task = task;
-        if (kind === "agent" && tail !== undefined) this.lines = agentSteps(tail?.stdout ?? "").slice(-120);
+        if (kind === "agent" && tail !== undefined) this.lines = provider.parseSteps(tail?.stdout ?? "").slice(-120);
         cx.notify();
         await cx.sleep(2000);
       }
@@ -774,25 +533,26 @@ export default class Agents extends View {
     // The runtime's final cleanup call comes here too; the list and the sort menu have no window.
     if (!props()?.task) return;
     if (this.closed) return;
-    const mine = (shared("tui-agents.task-windows") ?? []).find((w) => w.key === taskKey(props().task.id));
+    const key = taskKey(props().task.id, props().task.provider);
+    const mine = (shared("tui-agents.task-windows") ?? []).find((w) => w.key === key);
     if (reason !== "×" && mine && mine.task.opening !== props().task.opening) return;
     this.closed = true;
-    setShared("tui-agents.closed", { reason, key: taskKey(props().task.id), opening: props().task.opening, at: new Date().toISOString() });
-    const { terminal, id } = props().task;
-    forgetTaskWindow(taskKey(id));
+    setShared("tui-agents.closed", { reason, key, opening: props().task.opening, at: new Date().toISOString() });
+    const { terminal } = props().task;
+    forgetTaskWindow(key);
     if (terminal) run("terminal.kill", { terminal });
     closeOverlay(props().overlay);
   }
 
-  // Types the message into the parent Claude Code, which alone can reach its subagent.
+  // Types the message into the parent agent session, which alone can reach its subagent.
   send(task) {
     const text = this.input.value().trim();
     if (!text) return;
     this.input.set_value("");
     this.note = "Sending…";
-    // The reloaded task knows nothing of the list; the parent's address came with the click.
+    const provider = providerForId(task.provider ?? props().task.provider) ?? claudeProvider;
     const agent = props().task.agent;
-    exec("hc", ["send", agent, `Send this message to your subagent "${task.label}" (agent id ${task.id}) with SendMessage: ${text}`])
+    exec("hc", ["send", agent, provider.sendMessagePrompt(task, text)])
       .then((r) => { this.note = r.code === 0 ? `Sent to ${agent}.` : r.stderr.trim() || "Not sent."; })
       .catch(() => { this.note = "Not sent: hc did not run."; });
   }
@@ -820,7 +580,7 @@ export default class Agents extends View {
   }
 
   taskBar(t, task) {
-    const st = CC_STATUS[task.state] ?? "idle";
+    const st = TASK_STATUS[task.state] ?? "idle";
     // As wide as its window, not as its title: a longer title would push × out.
     return h_flex()
       .w_full()
@@ -923,12 +683,20 @@ export default class Agents extends View {
     if (c.kind === "agent") return showTaskWindow(task);
     const where = c.on ? ["--on", c.on] : [];
     const script = c.kind === "monitor" ? MONITOR_VIEW_SCRIPT : VIEW_SCRIPT;
-    const r = c.output ? await exec("hc", ["run", "--json", "--bg", "--no-parent", "--no-notify", "--rm", ...where, "--label", `tui-agents.task=${c.id}`, "--", "sh", "-c", script, "sh", c.output]).catch(() => null) : null;
+    const label = `tui-agents.task=${c.id}`;
+    const r = c.output ? await exec("hc", ["run", "--json", "--bg", "--no-parent", "--no-notify", "--rm", ...where, "--label", label, "--", "sh", "-c", script, "sh", c.output]).catch(() => null) : null;
     let terminal = null;
     try { terminal = JSON.parse(r?.stdout ?? "").address; } catch {}
     // A terminal on another machine is addressed as machine/tN.
     if (terminal && c.on && !terminal.includes("/")) terminal = `${c.on}/${terminal}`;
-    if (!terminal) return notify({ title: `Could not open the ${c.kind}'s output`, body: r?.stderr || c.output || "Claude Code named no output file.", level: "error" });
+    const provider = providerForId(c.provider);
+    if (!terminal) {
+      return notify({
+        title: `Could not open the ${c.kind}'s output`,
+        body: r?.stderr || c.output || `${provider?.label ?? "The agent"} named no output file.`,
+        level: "error",
+      });
+    }
     showTaskWindow({ ...task, terminal });
   }
 
@@ -944,7 +712,7 @@ export default class Agents extends View {
 
   // Asks the list to resize this window: a window that reopens itself under its own key closes.
   resize(factor) {
-    setShared("tui-agents.resize", { key: taskKey(props().task.id), factor, n: Date.now() });
+    setShared("tui-agents.resize", { key: taskKey(props().task.id, props().task.provider), factor, n: Date.now() });
   }
 
   // Opens a task window again under its key, larger or smaller by a factor: the open one is
@@ -959,16 +727,16 @@ export default class Agents extends View {
 
   // The tree's connector lines in front of a row under an agent.
   treeLines(t, lines) {
-    return lines.map(l => div().self_start().mt(-4).w(scaled(9)).h(scaled(17)).mr(4).flex_none()
-      .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
-      .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6)));
+    return lines.map((l) => div().self_start().mt(-4).w(scaled(9)).h(scaled(17)).mr(4).flex_none()
+      .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))
+      .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(6)));
   }
 
-  ccRow(t, s) {
-    const c = s.cc;
-    const st = CC_STATUS[c.state] ?? "idle";
+  taskRow(t, s) {
+    const c = s.task;
+    const st = TASK_STATUS[c.state] ?? "idle";
     return h_flex()
-      .id(`cc-${c.id}`)
+      .id(`task-${taskKey(c.id, c.provider)}`)
       .pl(39)
       .pr(8)
       .rounded(0)
@@ -998,27 +766,28 @@ export default class Agents extends View {
       .child(this.status(t, { status: st }, true));
   }
 
-  // A row under an agent: a herdr-core sub-agent, or a task of a Claude Code session.
+  // A row under an agent: a herdr-core sub-agent, or a task of a managed session.
   subStatus(s) {
-    return s.cc ? CC_STATUS[s.cc.state] ?? "idle" : kidStatus(s.t, this.listed);
+    return s.task ? TASK_STATUS[s.task.state] ?? "idle" : kidStatus(s.t, this.listed);
   }
 
-  // The agent's herdr-core sub-agents, then its Claude Code tasks, on one tree.
+  // The agent's herdr-core sub-agents, then its session tasks, on one tree.
   subs(trees, a, seen, now) {
     const kids = trees.get(a.address);
-    const tasks = (this.cc?.get(a.address)?.tasks ?? []).filter((x) => listed(x, seen, now)).slice(0, CC_MAX);
+    const session = this.sessions?.get(a.address);
+    const tasks = (session?.tasks ?? []).filter((x) => isTaskListed(x, seen, now)).slice(0, MAX_TASKS);
     if (!tasks.length) return kids;
     // The last sub-agent is no longer last: its corner becomes a tee, and the line runs on.
     const top = kids.reduce((m, k, i) => (k.lines.length === 1 ? i : m), -1);
     const joined = kids.map((k, i) => (i < top ? k : { ...k, lines: k.lines.map((l, j) => (j > 0 ? l : i === top ? "├" : "│")) }));
-    const pid = this.cc.get(a.address).pid;
+    const pid = session.pid;
     // A workflow's agents hang one level below it, unless it is folded.
     return [...joined, ...tasks.flatMap((c, i) => {
       const last = i === tasks.length - 1;
-      const row = { cc: c, pid, agent: a.address, lines: [last ? "└" : "├"] };
-      if (c.kind !== "workflow" || this.folded.has(foldKey(c))) return [row];
-      const shown = c.agents.slice(0, CC_MAX);
-      return [row, ...shown.map((g, j) => ({ cc: g, pid, agent: a.address, lines: [last ? "" : "│", j === shown.length - 1 ? "└" : "├"] }))];
+      const row = { task: c, pid, agent: a.address, lines: [last ? "└" : "├"] };
+      if (c.kind !== "workflow" || this.folded.has(foldKey(c)) || !c.agents?.length) return [row];
+      const shown = c.agents.slice(0, MAX_TASKS);
+      return [row, ...shown.map((g, j) => ({ task: g, pid, agent: a.address, lines: [last ? "" : "│", j === shown.length - 1 ? "└" : "├"] }))];
     })];
   }
 
@@ -1082,13 +851,13 @@ export default class Agents extends View {
 
   // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
   // `byParent`: the live terminals by parent, in terminals() order.
-  tree(byParent, addr, lead = []) {
+  tree(byParent, addr, leadLines = []) {
     const kids = byParent.get(addr) ?? [];
     return kids.flatMap((k, i) => {
       const last = i === kids.length - 1;
       return [
-        { t: k, lines: [...lead, last ? "└" : "├"] },
-        ...this.tree(byParent, k.address, [...lead, last ? "" : "│"]),
+        { t: k, lines: [...leadLines, last ? "└" : "├"] },
+        ...this.tree(byParent, k.address, [...leadLines, last ? "" : "│"]),
       ];
     });
   }
@@ -1112,7 +881,7 @@ export default class Agents extends View {
       .hover((s) => s.bg(t.hover))
       .on_click(() => this.peek(k.address))
       .children(this.treeLines(t, s.lines))
-      .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
+      .when(Boolean(pic), (el) => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
       .child(this.status(t, { status: st }, compact));
   }
@@ -1128,7 +897,7 @@ export default class Agents extends View {
     return div().size(scaled(7)).mx(3).flex_none().rounded(4).bg(a.status === "done" ? color : t.dim + "00");
   }
 
-  render(cx) {
+  render(_cx) {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
     if (props()?.attention) return this.attentionMenu(t);
@@ -1140,7 +909,7 @@ export default class Agents extends View {
     }
     const collapsed = narrow();
     const sort = sortOf();
-    let list = withQuiet(agents(), this.quiet ?? new Set(), (address) => this.quietStatus(address));
+    let list = withQuiet(agents(), this.quiet ?? new Map(), (address) => this.quietStatus(address));
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     this.wakeOnChange(list);
     const all = terminals();
@@ -1179,9 +948,7 @@ export default class Agents extends View {
     const idleOrder = rest.filter(movable).map((a) => a.address);
     const pinnedOrder = pinned.map((a) => a.address);
     const laneOf = (a) => (a.pinned ? pinnedOrder : idleOrder);
-    // Ends a drag on an idle agent, given by its address, or on a level's divider, given by its band. The dragged agent
-    // goes before or after that agent, or to the top of that level, and takes its level. A pinned agent goes
-    // before or after the pinned agent it is dropped on.
+    // Ends a drag on an idle agent, given by its address, or on a level's divider, given by its band.
     const place = (target) => {
       const from = this.drag?.from;
       this.drag = null;
@@ -1209,7 +976,6 @@ export default class Agents extends View {
       if (band !== bandOf(from)) setLevel(from, band === UNLEVELED ? 0 : band);
       reorder(moved);
     };
-    // Follows the pointer during a drag. `over` is the address or the divider id under it.
     const dragOver = (over) => (e, cx) => {
       if (!this.drag) return;
       if (e.pressed_button !== "left") this.drag = null;
@@ -1231,16 +997,14 @@ export default class Agents extends View {
       const r = row(a, i, subs);
       // A helper that needs you shows even when its agent is folded.
       if (this.helpersFolded(a.address) && !subs.some((s) => this.subStatus(s) === "blocked")) return [r];
-      return [r, ...subs.map((s) => (s.cc ? this.ccRow(t, s) : this.subRow(t, s, shown, byPriority)))];
+      return [r, ...subs.map((s) => (s.task ? this.taskRow(t, s) : this.subRow(t, s, shown, byPriority)))];
     };
 
-    // The fold chevron; folded, the count too, colored by the most urgent one. The count is of
-    // the agents, shells and monitors that ended out of all of them: a workflow counts as all its agents,
-    // folded or not, and never as a row of its own.
+    // The fold chevron; folded, the count too, colored by the most urgent one.
     const fold = (a, subs) => {
-      const units = subs.flatMap((s) => (s.cc?.kind === "workflow" ? s.cc.agents.map((g) => ({ cc: g })) : s.cc?.workflow ? [] : [s]));
+      const units = subs.flatMap((s) => (s.task?.kind === "workflow" && s.task.agents?.length ? s.task.agents.map((g) => ({ task: g })) : s.task?.workflow ? [] : [s]));
       const sts = units.map((s) => this.subStatus(s));
-      const ended = units.filter((s, i) => (s.cc ? s.cc.state !== "running" : sts[i] !== "working" && sts[i] !== "blocked")).length;
+      const ended = units.filter((s, i) => (s.task ? s.task.state !== "running" : sts[i] !== "working" && sts[i] !== "blocked")).length;
       const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
       const open = !this.helpersFolded(a.address);
       return div()
@@ -1264,30 +1028,22 @@ export default class Agents extends View {
         .when(!open, (el) => el.child(`${ended}/${units.length}`));
     };
 
-    // A row reads "space \u00b7 detail": the detail is a tab someone named or the
-    // agent's own title, never an automatic tab number unless two rows would
-    // otherwise read the same.
+    // A row leads with the tab name, or the agent's session/terminal title when unnamed.
     const allPanes = panes();
     const tabs = new Map();
-    for (const tab of spaces().flatMap(s => s.tabs)) if (!tabs.has(tab.id)) tabs.set(tab.id, tab);
+    for (const tab of spaces().flatMap((s) => s.tabs)) if (!tabs.has(tab.id)) tabs.set(tab.id, tab);
     const labels = new Map();
     const label = (a) => {
       if (labels.has(a)) return labels.get(a);
       const tab = tabs.get(a.tab);
-      const l = tab ? title(tab, lead(tab, allPanes)) : a.title || a.program?.name || "";
+      const sessionTitle = this.sessionTitle(a);
+      const l = tab ? title(tab, lead(tab, allPanes), sessionTitle) : sessionTitle || a.title || a.program?.name || "";
       labels.set(a, l);
       return l;
     };
-    const detail = new Map(list.map(a => [a.address, /^\d+$/.test(label(a)) ? null : label(a)]));
-    const seen = {};
-    for (const a of list) { const k = `${a.space_name}\u0000${detail.get(a.address) ?? ""}`; seen[k] = (seen[k] ?? 0) + 1; }
-    for (const a of list) {
-      if (detail.get(a.address) == null && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
-    }
 
     const row = (a, i, subs = []) => {
       const pic = icon(a.program, 16, t.foreground);
-      const more = detail.get(a.address);
       // An agent on another machine (`vps/t7`) says which.
       const machine = machineOf(a.address);
       if (collapsed) {
@@ -1318,27 +1074,19 @@ export default class Agents extends View {
         .on_click((_e, cx) => {
           cx.stop_propagation();
           run("terminal.pin", { terminal: a.address, pinned: !isPinned });
-          // The row moves away from under the pointer, and no hover-out comes.
           this.hovered = null;
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(scaled(13)));
-      // Under a space header the space goes without saying; an automatic tab number says nothing.
-      // Without a space header above (priority, pinned) the row names its space.
-      // The row leads with the name of its tab, or the agent's own title for a tab without one. Its space, when no space header is above it
-      // (priority, pinned), the program, the machine and the time follow, on a second line or
-      // after the name, wrapping, as the shared "tui-agents.rows" says.
       const full = byPriority || isPinned;
       const heading = label(a);
-      // Every row names its machine, this Mac as "Local", as the TUI does.
       const facts = [machine ?? "Local", full ? a.space_name : null, a.program?.name, when ? duration(now - when) : null].filter(Boolean);
       const two = rowStyle() === "two";
-      const nameEl = div().min_w(0).text_size(scaled(12)).text_color(idle ? t.muted : t.foreground).when(two, el => el.truncate()).child(heading);
+      const nameEl = div().min_w(0).text_size(scaled(12)).text_color(idle ? t.muted : t.foreground).when(two, (el) => el.truncate()).child(heading);
       const factEls = facts.map((f, j) => div().flex_none().text_size(scaled(11)).text_color(t.dim).child(j === 0 && two ? f : `\u00b7 ${f}`));
       const text = two
         ? v_flex().flex_1().min_w(0).child(nameEl).child(h_flex().min_w(0).gap(6).overflow_hidden().children(factEls))
         : h_flex().flex_1().min_w(0).flex_wrap().items_baseline().gap_x(6).child(nameEl).children(factEls);
-      // As a dragged space: the held row is painted while it moves, and a line marks where it lands.
       const drag = this.drag;
       const lane = laneOf(a);
       const from = drag ? lane.indexOf(drag.from) : -1;
@@ -1374,20 +1122,19 @@ export default class Agents extends View {
           cx.notify();
         })
         .on_click(() => run("pane.focus", { pane: a.pane }))
-        .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
-          .when(subs.length > 0, el => el.on_click((_e, cx) => {
+        .when(Boolean(pic), (el) => el.child(div().id(`agent-fold-${a.address}`)
+          .when(subs.length > 0, (el) => el.on_click((_e, cx) => {
             cx.stop_propagation();
             this.toggleHelpers(a.address);
             cx.notify();
           })).child(pic)))
         .child(text)
-        .when(subs.length > 0, el => el.child(fold(a, subs)))
-        .when(this.hovered === a.address, el => el.child(pin))
+        .when(subs.length > 0, (el) => el.child(fold(a, subs)))
+        .when(this.hovered === a.address, (el) => el.child(pin))
         .child(this.status(t, a, byPriority && !isPinned));
     };
 
-    // Groups in list order: spaces (grouped) or priority sections. Agents of a
-    // space are next to each other in agents(), so neighbours make a group.
+    // Groups in list order: spaces (grouped) or priority sections.
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", status: null, members: pinned }] : [];
     for (const a of rest) {
       const r = rankOf(a) || RANK.idle;
@@ -1396,7 +1143,6 @@ export default class Agents extends View {
       else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
     }
 
-    // A group's header; it folds the group. Folded, it says how many and the most urgent state.
     const header = (g) => {
       const open = !this.folded.has(g.id);
       const top = g.members.reduce((m, a) => ((RANK[a.status] ?? 0) > (RANK[m] ?? 0) ? a.status : m), null);
@@ -1423,8 +1169,7 @@ export default class Agents extends View {
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(scaled(11)).flex_none().text_color(t.dim)));
     };
-    // A level's divider in Idle: its number and a rule, then, folded, how many. It folds the level,
-    // and an agent dropped on it goes to the top of the level.
+
     const foldedLevels = new Set(listOf("tui-agents.attention-folded"));
     const divider = (band, members) => {
       const id = `lv-${band}`;
@@ -1456,7 +1201,7 @@ export default class Agents extends View {
           .child(div().flex_none().child(String(members.length)))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(scaled(10)).flex_none()));
     };
-    // Idle by level, once any idle agent has one, and as before otherwise.
+
     const idleRows = (members) => {
       if (!members.some((a) => levelOf(a.address))) return members.flatMap(withKids);
       const bands = [];
@@ -1467,6 +1212,7 @@ export default class Agents extends View {
       }
       return bands.flatMap((b) => [divider(b.band, b.members), ...(foldedLevels.has(b.band) ? [] : b.members.flatMap(withKids))]);
     };
+
     const rows = collapsed
       ? list.flatMap(withKids)
       : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : byPriority && g.id === `sec-${RANK.idle}` ? idleRows(g.members) : g.members.flatMap(withKids))]);
@@ -1489,7 +1235,6 @@ export default class Agents extends View {
             .flex_none()
             .items_center()
             .justify_between()
-            // "agents 6", or "Agents 6" in the Herdr look: the count of all agents.
             .child(h_flex().gap(6).items_center().text_size(scaled(11.5)).font_medium().text_color(t.dim)
               .child(layoutOptions().look === "herdr" ? "Agents" : "agents")
               .when(list.length > 0, (el) => el.child(div().opacity(0.8).child(String(list.length)))))

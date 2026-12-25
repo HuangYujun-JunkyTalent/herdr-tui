@@ -52,11 +52,24 @@ function lead(tab, all) {
   const mine = all.filter((p) => p.tab === tab.id && p.terminal);
   return mine.find((p) => p.program?.agent) ?? mine.find((p) => p.focused) ?? mine[0];
 }
-function title(tab, l) {
+function isTellingTitle(value, program) {
+  const live = clean(value);
+  return Boolean(
+    live &&
+    live !== program?.name &&
+    !/^[~/]|^[A-Za-z]:\\/.test(live) &&
+    !live.includes("@") &&
+    live.toLowerCase() !== program?.key,
+  );
+}
+function title(tab, l, sessionTitle = null) {
   const prog = l?.program?.name;
-  const live = clean(l?.title);
-  const telling = live && live !== prog && !/^[~/]|^[A-Za-z]:\\/.test(live) && !live.includes("@") && live.toLowerCase() !== l?.program?.key;
-  return (tab.name === prog || !tab.named) && telling ? live : tab.name;
+  const candidate = isTellingTitle(sessionTitle, l?.program)
+    ? clean(sessionTitle)
+    : isTellingTitle(l?.title, l?.program)
+      ? clean(l?.title)
+      : null;
+  return (tab.name === prog || !tab.named) && candidate ? candidate : tab.name;
 }
 
 function duration(ms) {
@@ -113,6 +126,8 @@ export default class Picker extends View {
     const all = agents();
     const live = terminals().filter((x) => x.state === "live");
     const allPanes = panes();
+    const rawTitles = shared("tui-agents.titles");
+    const sessionTitles = rawTitles && typeof rawTitles === "object" ? rawTitles : {};
     const teamOf = (addrs) => {
       let n = 0;
       const walk = (a) => live.filter((x) => x.parent === a).forEach((k) => (n++, walk(k.address)));
@@ -124,7 +139,8 @@ export default class Picker extends View {
         .map((ctx) => {
           const mine = all.filter((a) => a.tab === ctx.id);
           const l = lead(ctx, allPanes);
-          return { w, ctx, mine, lead: l, heading: title(ctx, l), team: teamOf(mine.map((a) => a.address)) };
+          const sessionTitle = (l?.terminal && sessionTitles[l.terminal]) || mine.map((a) => sessionTitles[a.address]).find(Boolean) || null;
+          return { w, ctx, mine, lead: l, heading: title(ctx, l, sessionTitle), team: teamOf(mine.map((a) => a.address)) };
         })
         .filter((c) => !f || [w.name, c.ctx.name, c.heading, ...c.mine.map((a) => `${a.program?.name ?? ""} ${a.title ?? ""}`)].join(" ").toLowerCase().includes(f));
       return { w, ctxs };
