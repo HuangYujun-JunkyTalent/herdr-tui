@@ -19,7 +19,10 @@ function location() {
   const space = spaces().find(s => s.active), f = focused();
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
+  const terminal = f?.shown ?? pane?.terminal ?? f?.terminal ?? null;
+  const cwds = shared("tui-agents.cwds");
+  const agentCwd = terminal && cwds && typeof cwds === "object" ? cwds[terminal] : null;
+  return { cwd: agentCwd || pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
 // The strongest git mark under each folder, as mark() reads it: M when any is M, else the first.

@@ -52,14 +52,22 @@ function find(node, id) {
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
-// Where a space is now: its first terminal's live folder, else where it was made.
+// Where a space is now: its first terminal's agent working folder or live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
-function place(s, ps) {
+function agentCwd(p, cwds) {
+  return p?.terminal && cwds && typeof cwds === "object" ? cwds[p.terminal] || null : null;
+}
+function place(s, ps, cwds = shared("tui-agents.cwds")) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+  for (const p of ps) {
+    if (!tabs.has(p.tab)) continue;
+    const cwd = agentCwd(p, cwds) || p.cwd;
+    if (cwd) return cwd;
+  }
+  return s.folder;
 }
 const rowHeight = ({ tree }) => spaced(tree ? 28 : 30);
-const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
+const where = (s, ps, cwds = shared("tui-agents.cwds")) => JSON.stringify([s.machine ?? null, place(s, ps, cwds)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
@@ -120,7 +128,8 @@ export default class Spaces extends View {
   due(now, sp, ps) {
     // Moved there: what it knew of that place may be old.
     const at = {};
-    for (const s of sp) at[s.id] = where(s, ps);
+    const cwds = shared("tui-agents.cwds");
+    for (const s of sp) at[s.id] = where(s, ps, cwds);
     const keys = new Set(Object.values(at).filter((k) => JSON.parse(k)[1]));
     const due = new Set([...keys].filter((k) => !(k in this.git)));
     for (const [id, k] of Object.entries(at)) if (this.at[id] && this.at[id] !== k && keys.has(k)) due.add(k);
@@ -305,10 +314,10 @@ export default class Spaces extends View {
 
   // Spaces in order, each worktree space moved under its main checkout's.
   ordered() {
-    const sp = spaces(), ps = panes();
-    const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
+    const sp = spaces(), ps = panes(), cwds = shared("tui-agents.cwds");
+    const ready = (w) => this.shown.has(w.id) || where(w, ps, cwds) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) { this.shown.add(w.id); delete this.born[w.id]; }
-    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null })).filter((r) => this.shown.has(r.w.id));
+    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps, cwds)] ?? null })).filter((r) => this.shown.has(r.w.id));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
     const out = [];

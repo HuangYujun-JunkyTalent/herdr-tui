@@ -277,6 +277,7 @@ async function readSession(pid, on = null) {
   return {
     status: SESSION_STATUS[session.status] ?? null,
     title: null,
+    cwd: typeof session.cwd === "string" && session.cwd.trim() ? session.cwd.trim() : null,
     tasks: sortTasks([...subagents, ...shells, ...monitors, ...workflows], on),
   };
 }

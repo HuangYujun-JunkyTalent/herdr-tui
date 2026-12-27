@@ -1,7 +1,7 @@
 // Modified from the mod `changes` 0.1.12 shipped with the Herdr app, under the Apache License 2.0.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, run, setShared, nextCommand, layoutOptions } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, run, shared, setShared, nextCommand, layoutOptions } from "herdr";
 
 // "Panel text" sets the size of the text in px, and the sizes of the mod in px grow with it from 13.
 const panelTextScale = () => Number(layoutOptions().ui_text ?? 13) / 13 || 1;
@@ -31,7 +31,10 @@ function location() {
   const space = spaces().find((s) => s.active), f = focused();
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: pane?.cwd || f?.cwd || space?.folder, on };
+  const terminal = f?.shown ?? pane?.terminal ?? f?.terminal ?? null;
+  const cwds = shared("tui-agents.cwds");
+  const agentCwd = terminal && cwds && typeof cwds === "object" ? cwds[terminal] : null;
+  return { cwd: agentCwd || pane?.cwd || f?.cwd || space?.folder, on };
 }
 const key = () => JSON.stringify(location());
 // Reads write nothing under .git (no index refresh or lock, no fsmonitor cookie):

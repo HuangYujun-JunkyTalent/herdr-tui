@@ -261,8 +261,9 @@ export default class Agents extends View {
     this.quiet = new Map();
     // The quiet terminals whose turn ended unseen.
     this.unseen = new Set();
-    // Last serialized tui-agents.titles payload, to avoid redundant shared updates.
+    // Last serialized tui-agents.titles and tui-agents.cwds payloads, to avoid redundant shared updates.
     this.lastTitlesJson = "";
+    this.lastCwdsJson = "";
     // The calls of this copy still out (`answerOf`).
     this.asking = new Map();
     cx.spawn(async () => {
@@ -431,6 +432,19 @@ export default class Agents extends View {
     setShared("tui-agents.titles", map);
   }
 
+  // Publishes discovered session working folders (e.g. agy's workspace_uris, Claude's session.cwd)
+  // for mods like tui-sidebar, tui-changes, and tui-spaces.
+  publishCwds() {
+    const map = {};
+    for (const [address, session] of this.sessions) {
+      if (session.cwd) map[address] = session.cwd;
+    }
+    const json = JSON.stringify(map);
+    if (json === this.lastCwdsJson) return;
+    this.lastCwdsJson = json;
+    setShared("tui-agents.cwds", map);
+  }
+
   // Reloads the session state, title and tasks of every supported agent (Claude Code, Antigravity),
   // here and on other machines; true when any changed. Calls run concurrently and skip unreachable machines.
   async loadSessions(cx) {
@@ -474,24 +488,27 @@ export default class Agents extends View {
         ? await answerOf(cx, this.asking, `tasks ${provider.id}:${on ?? ""}:${pid}`, () => provider.readSession(pid, on))
         : null;
       if (read === undefined) return;
-      const { status = null, title: readTitle = null, tasks = [] } = read ?? {};
+      const { status = null, title: readTitle = null, cwd: readCwd = null, tasks = [] } = read ?? {};
       const sessionTitle = info?.statusTitle || readTitle || null;
+      const sessionCwd = typeof readCwd === "string" && readCwd.trim() ? readCwd.trim() : null;
       const old = this.sessions.get(a.address);
       if (
         old &&
         old.provider === provider.id &&
         old.status === status &&
         old.title === sessionTitle &&
+        old.cwd === sessionCwd &&
         JSON.stringify(old.tasks) === JSON.stringify(tasks)
       ) return;
       // A quiet terminal's turn that ends while another terminal is shown is done until shown.
       if (quiet.has(a.address) && old?.status && old.status !== "idle" && status === "idle" && focused()?.terminal !== a.address) {
         this.unseen.add(a.address);
       }
-      this.sessions.set(a.address, { provider: provider.id, pid, status, title: sessionTitle, tasks });
+      this.sessions.set(a.address, { provider: provider.id, pid, status, title: sessionTitle, cwd: sessionCwd, tasks });
       changed = true;
     }));
     this.publishTitles();
+    this.publishCwds();
     return changed;
   }
 

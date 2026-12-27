@@ -45,7 +45,7 @@ ann="$base/annotations/$id.pbtxt"
 db="$base/conversation_summaries.db"
 if [ -f "$db" ] && command -v sqlite3 >/dev/null 2>&1; then
   sep=$(printf '\\t')
-  sql="SELECT conversation_id, status, not_fully_idle, killed, agent_name, title, parent_conversation_id, spawner_conversation_id, last_modified_time FROM conversation_summaries WHERE conversation_id = '$id' OR parent_conversation_id = '$id' OR spawner_conversation_id = '$id';"
+  sql="SELECT conversation_id, status, not_fully_idle, killed, agent_name, title, parent_conversation_id, spawner_conversation_id, last_modified_time, workspace_uris FROM conversation_summaries WHERE conversation_id = '$id' OR parent_conversation_id = '$id' OR spawner_conversation_id = '$id';"
   (sqlite3 -readonly -noheader -separator "$sep" "$db" ".timeout 1000" "$sql" 2>/dev/null || sqlite3 -noheader -separator "$sep" "$db" ".timeout 1000" "$sql" 2>/dev/null) | sed 's/^/D /'
 fi
 t="$base/brain/$id/.system_generated/logs/transcript.jsonl"
@@ -127,6 +127,19 @@ function subagentStateFromDb(row) {
   return null;
 }
 
+// Parses a JSON array of workspace URIs (e.g. '["file:///path/to/repo"]') into the first local path.
+function parseWorkspaceUri(raw) {
+  if (!raw) return null;
+  try {
+    const list = JSON.parse(raw);
+    const first = Array.isArray(list) ? list.find((u) => typeof u === "string" && u.trim()) : null;
+    const path = first ? fileUriToPath(first) : null;
+    return path && path.trim() ? path.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 // Parses an agy DB summary line (`D col1\tcol2...`).
 function parseDbRow(line) {
   const parts = line.slice(2).split("\t");
@@ -141,6 +154,7 @@ function parseDbRow(line) {
     parent: parts[6] || null,
     spawner: parts[7] || null,
     updatedAt: parts[8] ? toMs(parts[8].replace(" ", "T")) : 0,
+    cwd: parseWorkspaceUri(parts[9]),
   };
 }
 
@@ -250,6 +264,7 @@ async function readSession(pid, on = null) {
   const sessionRow = dbRows.get(convId);
   const sessionStatus = sessionRow ? (SESSION_STATUS[sessionRow.status] ?? null) : null;
   const sessionTitle = sessionRow?.title || annotationTitle || null;
+  const sessionCwd = sessionRow?.cwd || null;
 
   // Build normalized background shell / schedule / workflow tasks.
   const tasks = [];
@@ -326,6 +341,7 @@ async function readSession(pid, on = null) {
   return {
     status: sessionStatus,
     title: sessionTitle,
+    cwd: sessionCwd,
     tasks: sortTasks(tasks, on),
   };
 }
